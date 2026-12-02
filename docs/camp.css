@@ -52,7 +52,7 @@
                               letter-spacing:.08em;
                               text-transform:uppercase;
                               font-weight:bold}
-                              .spark,em,h1 span{
+                              em,h1 span{
                                 color:var(--orange)}
                                 h1,h2{
                                   font-family:"Bricolage Grotesque",system-ui,sans-serif;
