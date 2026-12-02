@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#14252b">
+  <meta name="description" content="Horde, l’outil de test de charge HTTP en Rust. Essayez la simulation puis lancez votre premier test local.">
+  <title>Horde · Tests de charge HTTP</title>
+  <link rel="icon" href="horde-logo.svg">
+  <link rel="stylesheet" href="camp.css">
+  <script defer src="camp.js"></script>
+</head>
+<body>
+<header><a class="brand" href="./"><img src="horde-logo.svg" alt="" width="34" height="34"> Horde</a>
+<nav aria-label="Navigation principale"><a href="#installer">Installer</a><a href="https://github.com/kissifrot/horde-rs#usage-guides">Documentation ↗</a></nav></header>
+<main>
+<section class="hero" aria-labelledby="titre">
+<div class="intro"><p class="eyebrow"><span class="spark">✳</span> Tests de charge HTTP en Rust</p>
+<h1 id="titre">À vos ordres<span>,</span><br>chef <em>!</em></h1>
+<p class="lead">Une URL à éprouver, un parcours de connexion à rejouer ou une troupe de Grunts à coordonner. La Horde répond présente.</p>
+<div class="actions"><a class="button" href="#installer">Installer Horde <span>↓</span></a><a class="plain" href="https://github.com/kissifrot/horde-rs">Dépôt GitHub ↗</a></div>
+</div>
+<figure class="map"><figcaption><span>✦ &nbsp; Carte du camp</span><small>SIMULATION</small></figcaption>
+<div class="field"><div class="contours" aria-hidden="true"></div><div class="route" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><img class="troop" src="horde-logo.svg" alt="Trois petits robots en formation"><div class="endpoint"><b>⌂</b><code>localhost</code></div></div>
+<div class="console"><div><code class="command">$ horde -n 5</code><output aria-live="polite" id="result">Troupe au repos.</output></div><button hidden id="march" type="button">Zug zug ! ▸</button></div></figure>
+</section>
+<section class="setup" id="installer"><div><p class="eyebrow">Prise en main</p><h2>Monter le camp.</h2><p>Linux AMD64 et ARM64, ou macOS 15+ sur Apple Silicon.</p><a class="plain" href="https://github.com/kissifrot/horde-rs/releases/latest">Télécharger la stable ↗</a></div>
+<div class="steps">
+<article><h3>Installer la CLI</h3><div class="snippet"><pre><code>/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/kissifrot/horde-rs/main/install.sh)"</code></pre><button hidden class="copy" type="button">Copier</button></div></article>
+<article><h3>Ouvrir un serveur local <small>Terminal 1</small></h3><div class="snippet"><pre><code>python3 -m http.server 8080 --bind 127.0.0.1 --directory "$(mktemp -d)"</code></pre><button hidden class="copy" type="button">Copier</button></div></article>
+<article><h3>Envoyer cinq requêtes <small>Terminal 2</small></h3><div class="snippet"><pre><code>horde -n 5 http://127.0.0.1:8080/</code></pre><button hidden class="copy" type="button">Copier</button></div><p>Le rapport devrait compter cinq réponses HTTP 200. Arrêtez le serveur avec Ctrl+C dans le premier terminal.</p></article>
+</div></section>
+</main><footer><strong>Horde</strong><a href="https://github.com/kissifrot/horde-rs/blob/main/LICENSE">GPL-3.0-only</a></footer>
+</body></html>

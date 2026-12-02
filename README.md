@@ -6,6 +6,8 @@ For the Horde! Horde is an HTTP load-testing tool written in Rust. Test a
 single endpoint, replay a multi-step scenario, or split a request budget
 across Grunts. A Grunt is an agent that runs its share of a distributed test.
 
+[Visit the Horde camp](https://kissifrot.github.io/horde-rs/) for an interactive introduction in French.
+
 ## Quick start
 
 Install Horde on Linux (AMD64 or ARM64) or macOS 15+ (Apple Silicon).
