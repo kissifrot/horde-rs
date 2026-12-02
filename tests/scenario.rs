@@ -510,6 +510,8 @@ fn failed_step_stops_scenario_and_reports_skipped_steps() {
     assert_eq!(report["steps"][0]["failed"], 1);
     assert_eq!(report["steps"][0]["status_codes"]["500"], 1);
     assert_eq!(report["steps"][0]["failure_details"]["status"], 1);
+    assert_eq!(report["steps"][0]["skipped"], 0);
+    assert_eq!(report["steps"][1]["skipped"], 1);
     assert!(report["steps"][0]["latency_ms"]["p95"].as_f64().unwrap() > 0.0);
     assert_eq!(report["steps"][1]["completed"], 0);
     assert!(report["steps"][1]["latency_ms"]["p95"].is_null());

@@ -117,3 +117,20 @@ Use `--max-failure-rate 1 --max-p95-ms 250` to set a maximum failure percentage 
 If a configured threshold is exceeded or cannot be evaluated because no requests completed, Horde prints the report and exits with code 2. JSON includes the limits and results under `thresholds`. In bounded mode, the approximate p95 upper bound is compared with the limit, so a true p95 just below it may fail.
 
 For scenarios, `--max-failure-rate` applies to iterations and `--max-step-p95-ms` applies to every step. A step with no samples, including one skipped after an earlier failure, fails its p95 threshold. Scenario p95 thresholds use step latencies, including failed steps but excluding waits. JSON reports each step's observed value and result. `--max-p95-ms` applies only to single-URL tests.
+
+#### Try a failing CI check locally
+
+Start the empty-directory Python server from the [quick start](../README.md#quick-start)
+on port 8080. From the repository root in another terminal, run one login iteration
+against it. This server returns 404 for the first step, `GET /login`.
+
+```sh
+horde --scenario examples/login.json --max-failure-rate 0 --json
+echo "$?"
+```
+
+The shell prints `2` because the only iteration failed. In the JSON report,
+the first step has `completed: 1`, `failed: 1` and `skipped: 0`. Both later
+steps have `completed: 0`, `failed: 0` and `skipped: 1`. Without the threshold,
+the same run reports the same HTTP failure and exits with code 0. In a CI job,
+run the Horde command directly so the job receives its exit code.
