@@ -4,7 +4,7 @@
 
 For the Horde! Horde is an HTTP load-testing tool written in Rust. Test a
 single endpoint, replay a multi-step scenario, or split a request budget
-across Grunts.
+across Grunts. A Grunt is an agent that runs its share of a distributed test.
 
 ## Quick start
 
@@ -18,36 +18,48 @@ The installer puts `horde` in `$HOME/.local/bin`. Add that directory to your
 PATH if needed. See the [installation guide](docs/installation.md) for
 packages and version selection.
 
-From the repository root, start the local HTTP demo with
-`python3 examples/login_server.py`. In a second terminal, send 20 requests
-with up to two concurrent workers and a target of five starts per second.
+**Terminal 1** — Start a local server with Python 3, serving an empty temporary
+directory. Leave it running while you try the next command.
 
 ```sh
-horde -n 20 -c 2 --rate 5 -A 'Horde-Demo/1.0' http://127.0.0.1:8080/
+python3 -m http.server 8080 --bind 127.0.0.1 --directory "$(mktemp -d)"
 ```
 
-Add `--json` for a machine-readable report. Use `horde --help` to see all
-options. Only send load to services you are authorized to test.
+**Terminal 2** — Send five requests to your server.
 
-For HTTPS workloads, Horde uses the platform's trust store. For local testing,
-you can use a self-signed certificate that the platform trusts, provided it
-matches the target hostname or IP address.
+```sh
+horde -n 5 http://127.0.0.1:8080/
+```
 
-On Linux, Horde's TLS stack rejects RSA keys below 2048 bits used to
-authenticate TLS peers or to sign certificates in the verified chain. It also
-rejects unsupported curves such as P-224, SHA-1 and MD5 signatures used to
-authenticate the chain, and the known compromised eMudhra intermediate keys.
-A trusted root's self-signature is outside chain verification.
-[RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0382.html)
+Look for `Completed requests: 5`, `Failed requests: 0` and `200: 5` under
+HTTP status codes. Press Ctrl+C in terminal 1 to stop the server. Only send
+load to services you are authorized to test.
 
-On macOS, Horde uses Apple's native certificate verifier and its system
-distrust policy. [Apple's certificate requirements](https://support.apple.com/en-us/103769)
-[Apple's eMudhra advisory](https://support.apple.com/en-us/149555)
+## Usage guides
+
+| If you want to | Read |
+| --- | --- |
+| Test a URL, set a rate or send a request body | [CLI and reports](docs/cli.md) |
+| Replay a login flow with cookies or variables | [HTTP scenarios](docs/scenarios.md) |
+| Make a CI job fail on errors or slow responses | [CI thresholds](docs/cli.md#ci-thresholds) |
+| Split a test across agents | [Distributed quickstart](docs/distributed-quickstart.md) |
+
+For setup problems, see [troubleshooting](docs/installation.md#troubleshooting).
+For HTTPS targets, see [certificate trust](docs/installation.md#https-certificates).
 
 ## Run a scenario
 
-With the same demo server running, try the login scenario. It opens a form,
-submits demo credentials and uses the session cookie to open a protected page.
+The login example needs a server that accepts the demo credentials and
+issues a session cookie. Get the examples with Git if you installed only
+the executable.
+
+```sh
+git clone https://github.com/kissifrot/horde-rs.git
+cd horde-rs
+```
+
+From the repository root, run `python3 examples/login_server.py` in terminal 1.
+In terminal 2, change to the same repository root and run the following.
 
 ```sh
 horde --scenario examples/login.json --validate
@@ -59,7 +71,9 @@ horde --scenario examples/login.json -n 4 -c 2 --json
 
 ## Local MCP server
 
-Configure your client to launch an MCP-enabled Horde binary over standard
+The prebuilt packages include the distributed CLI. For MCP,
+[build with the `mcp` feature](docs/development.md#build-from-source).
+Configure your client to launch that binary over standard
 input and output with `horde mcp`. Try asking it to draft and validate a
 scenario for the local login form or explain a JSON report.
 
@@ -73,15 +87,9 @@ A controller authenticates Grunts over mutual TLS, splits a budget and merges
 their results. Each Grunt runs a configured GET profile or a named HTTP
 scenario against targets on its own loopback interface.
 
-## Usage guides
-
-| If you want to | Read |
-| --- | --- |
-| Set request rates, send a body, or configure CI thresholds | [CLI and reports](docs/cli.md) |
-| Write a login flow with cookies, variables or CSRF extraction | [HTTP scenarios](docs/scenarios.md) |
-| Connect an assistant and try example prompts | [MCP setup and examples](docs/mcp.md) |
-| Run two Grunts locally or set up a private control network | [Distributed quickstart](docs/distributed-quickstart.md) |
-| Publish a scenario to a fleet of Grunts | [Remote scenario deployment](docs/scenario-deployment.md) |
+See [remote scenario deployment](docs/scenario-deployment.md) to publish a
+scenario to your Grunts, or [MCP setup and examples](docs/mcp.md) to
+manage inventories through an assistant.
 
 ## Linux and macOS prereleases
 
