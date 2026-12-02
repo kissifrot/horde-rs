@@ -3,7 +3,7 @@ set -eu
 
 usage() {
     printf 'Usage: sh install.sh [vX.Y.Z[-rc.N]]\n'
-    printf 'Without a tag, install the most recently published compatible release.\n'
+    printf 'Without a tag, prefer the newest compatible stable release, falling back to an RC.\n'
     printf 'Set HORDE_INSTALL_DIR to change the default destination ($HOME/.local/bin).\n'
 }
 
@@ -70,9 +70,13 @@ select_release() {
             } else if (token == "]" || token == "}") {
                 if (opener[depth] != (token == "]" ? "[" : "{")) exit 2
                 if (depth == 2 && published && date != "" && name ~ pattern &&
-                    has_binary && has_checksums && date > newest) {
-                    selected = name
-                    newest = date
+                    has_binary && has_checksums) {
+                    if (name ~ /-rc[.]/) {
+                        if (date > rc_date) { rc = name; rc_date = date }
+                    } else if (date > stable_date) {
+                        stable = name
+                        stable_date = date
+                    }
                 }
                 delete key[depth]
                 depth--
@@ -107,7 +111,8 @@ select_release() {
         }
         END {
             if (!started || depth != 0) exit 2
-            if (selected != "") print selected
+            if (stable != "") print stable
+            else if (rc != "") print rc
         }
     ' "$1"
 }

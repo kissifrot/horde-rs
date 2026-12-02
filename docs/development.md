@@ -174,7 +174,8 @@ on both architectures. Each build includes `grunt`, `preflight` and
 The release workflow also builds and runs the macOS binary on a native
 Apple Silicon runner. It uses ad-hoc signing without Apple notarization.
 
-To prepare a prerelease, create and push a `vX.Y.Z-rc.N` tag on the
+To prepare a release, create and push an annotated `vX.Y.Z` (stable) or
+`vX.Y.Z-rc.N` tag on the
 commit to ship. Its base version must match `Cargo.toml`. For example:
 
 ```sh
@@ -183,7 +184,8 @@ git push origin v0.1.0-rc.1
 ```
 
 After the install checks, GitHub Actions publishes the two Linux packages,
-three standalone binaries and `SHA256SUMS` as a prerelease. The workflow
+three standalone binaries and `SHA256SUMS`. A stable tag publishes a Latest
+release with the annotation as its release notes. An RC is marked as a prerelease. The workflow
 also supports manual runs and keeps snapshot outputs as workflow
 artifacts. The build pins the Rust container and musl toolchain versions,
 uses `Cargo.lock` and sets package timestamps from the commit.

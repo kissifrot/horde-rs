@@ -7,10 +7,24 @@ The installer supports Linux (AMD64 and ARM64) and macOS 15+ (Apple Silicon).
 ```
 
 The installer puts `horde` in `$HOME/.local/bin`. Add that directory to your
-PATH if needed. To select a release, pass the tag after `--`. Set
+PATH if needed. The installer prefers the most recently published compatible
+stable release. It selects a compatible RC if no stable release is available.
+To install a specific stable version or RC, pass the tag after `--`. Set
 `HORDE_INSTALL_DIR` to change the installation directory.
 
-## Linux and macOS prereleases
+## Release downloads
+
+For Debian or Ubuntu on AMD64, download `horde-rs_0.1.0_amd64.deb` and
+`SHA256SUMS` from the same release. From the download directory, run:
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS && sudo apt install ./horde-rs_0.1.0_amd64.deb
+horde --version
+```
+
+The stable binary prints `horde 0.1.0`. Use the arm64 package on ARM64.
+
+### Linux and macOS prereleases
 
 Get the package or standalone executable for your architecture from
 [GitHub Releases](https://github.com/kissifrot/horde-rs/releases). Use

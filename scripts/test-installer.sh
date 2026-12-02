@@ -26,7 +26,7 @@ while [ "$1" != --output ]; do
 done
 case "$3" in
     https://api.github.com/repos/kissifrot/horde-rs/releases\?*) asset=releases.json ;;
-    https://github.com/kissifrot/horde-rs/releases/download/v0.1.0-rc.1/*) asset=${3##*/} ;;
+    https://github.com/kissifrot/horde-rs/releases/download/"$HORDE_TEST_TAG"/*) asset=${3##*/} ;;
     *) exit 1 ;;
 esac
 cp "$HORDE_TEST_ASSETS/$asset" "$2"
@@ -36,6 +36,12 @@ export PATH="$work/tools:$PATH"
 export HORDE_TEST_ASSETS="$work/assets"
 export HORDE_INSTALL_DIR="$work/local bin"
 
+export HORDE_TEST_TAG=v0.0.9
+sh install.sh
+export HORDE_TEST_TAG=v0.1.0-rc.1
+sh install.sh "$HORDE_TEST_TAG"
+sed '/"tag_name":"v0.0.9"/d' "$work/assets/releases.json" > "$work/assets/rc-only.json"
+mv "$work/assets/rc-only.json" "$work/assets/releases.json"
 sh install.sh
 installed=$HORDE_INSTALL_DIR/horde
 cmp "$binary" "$installed"

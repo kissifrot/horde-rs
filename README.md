@@ -91,9 +91,9 @@ See [remote scenario deployment](docs/scenario-deployment.md) to publish a
 scenario to your Grunts, or [MCP setup and examples](docs/mcp.md) to
 manage inventories through an assistant.
 
-## Linux and macOS prereleases
+## Release downloads
 
-See the [package and checksum instructions](docs/installation.md#linux-and-macos-prereleases).
+See the [package and checksum instructions](docs/installation.md#release-downloads).
 
 ## Development
 
