@@ -167,6 +167,12 @@ jobs:
     concurrency:
       group: release-${{ github.ref }}
     steps:
+      - name: Fetch annotated tag for stable release notes
+        if: ${{ !contains(github.ref_name, '-rc.') }}
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@v8.0.2
         with:
           pattern: linux-*
