@@ -48,9 +48,9 @@ const DEFAULT_PROFILE_LIMITS: AgentLimits = AgentLimits {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
-    /// Serve a fixed loopback HTTP GET profile over mutual TLS.
+    /// Run a fixed GET profile or named scenario on loopback targets over mutual TLS.
     Grunt(GruntArgs),
-    /// Split a request budget across Grunts and print merged results.
+    /// Split a request or scenario budget across Grunts and print merged results.
     Controller(ControllerArgs),
     /// Verify Grunt control connections through the authenticated hello.
     Preflight(PreflightArgs),

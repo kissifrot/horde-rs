@@ -53,14 +53,29 @@ enum Command {
     Distributed(Box<distributed_cli::Command>),
 }
 
-/// For the Horde! Run an HTTP load test from this machine.
 #[derive(Parser)]
+#[cfg_attr(
+    any(feature = "mcp", feature = "distributed-transport"),
+    command(
+        override_usage = "horde [OPTIONS] <URL>\n       horde --scenario <FILE> [OPTIONS]\n       horde <COMMAND>"
+    )
+)]
+#[cfg_attr(
+    not(any(feature = "mcp", feature = "distributed-transport")),
+    command(override_usage = "horde [OPTIONS] <URL>\n       horde --scenario <FILE> [OPTIONS]")
+)]
 #[command(
     version,
-    about,
+    about = "For the Horde! Run an HTTP load test from this machine.",
+    arg_required_else_help = true,
     subcommand_negates_reqs = true,
     args_conflicts_with_subcommands = true,
-    after_help = "Zug zug! Only test services you are authorized to load test."
+    after_help = "Examples:
+  Test a local URL      horde -n 5 http://127.0.0.1:8080/
+  Validate a scenario   horde --scenario login.json --validate
+  Fail CI on errors     horde -n 5 --max-failure-rate 0 http://127.0.0.1:8080/
+
+Zug zug! Only test services you are authorized to load test."
 )]
 struct Args {
     #[cfg(any(feature = "mcp", feature = "distributed-transport"))]
@@ -69,69 +84,79 @@ struct Args {
     /// HTTP or HTTPS target URL.
     #[arg(required_unless_present = "scenario", conflicts_with = "scenario")]
     url: Option<Url>,
-    /// Run a JSON scenario instead of testing a single URL.
-    #[arg(long, conflicts_with_all = ["method", "headers", "body_file", "no_connection_reuse", "max_p95_ms"])]
-    scenario: Option<PathBuf>,
-    /// Validate a scenario without making HTTP requests.
-    #[arg(long, requires = "scenario", conflicts_with_all = ["auto_referer", "requests", "concurrency", "timeout", "user_agent", "duration", "rate", "verbose", "bounded_latency", "max_failure_rate", "max_step_p95_ms", "follow_redirects", "max_redirects"])]
-    validate: bool,
-    /// Derive Referer between scenario steps (requires --scenario).
-    #[arg(long, requires = "scenario")]
-    auto_referer: bool,
     /// Total number of requests or scenario iterations.
-    #[arg(short = 'n', long)]
+    #[arg(help_heading = "Load", short = 'n', long)]
     requests: Option<usize>,
     /// Maximum concurrent requests or scenario users.
-    #[arg(short = 'c', long, default_value_t = 1)]
+    #[arg(help_heading = "Load", short = 'c', long, default_value_t = 1)]
     concurrency: usize,
-    /// Per-request timeout in seconds, including the response body.
-    #[arg(short = 't', long, default_value_t = 30)]
-    timeout: u64,
-    /// HTTP method.
-    #[arg(short = 'X', long, default_value = "GET")]
-    method: Method,
-    /// HTTP header, repeatable (e.g. -H 'Accept: application/json').
-    #[arg(short = 'H', long = "header")]
-    headers: Vec<String>,
-    /// User-Agent header (overrides any User-Agent supplied with -H).
-    #[arg(short = 'A', long)]
-    user_agent: Option<String>,
-    /// Read the request body from a file and reuse it for each request.
-    #[arg(long)]
-    body_file: Option<PathBuf>,
     /// Stop starting requests or scenario iterations after this many seconds.
-    #[arg(long)]
+    #[arg(help_heading = "Load", long)]
     duration: Option<NonZeroU64>,
     /// Target starts per second for requests or scenario iterations (1 to 1000000000).
-    #[arg(long)]
+    #[arg(help_heading = "Load", long)]
     rate: Option<u32>,
-    /// Log request progress to stderr (can affect performance).
-    #[arg(short = 'v', long)]
-    verbose: bool,
-    /// Use a bounded histogram for approximate latency percentiles.
-    #[arg(long)]
-    bounded_latency: bool,
+    /// Per-request timeout in seconds, including the response body.
+    #[arg(help_heading = "Load", short = 't', long, default_value_t = 30)]
+    timeout: u64,
+    /// HTTP method.
+    #[arg(
+        help_heading = "HTTP requests",
+        short = 'X',
+        long,
+        default_value = "GET"
+    )]
+    method: Method,
+    /// HTTP header, repeatable (e.g. -H 'Accept: application/json').
+    #[arg(help_heading = "HTTP requests", short = 'H', long = "header")]
+    headers: Vec<String>,
+    /// User-Agent header (overrides any User-Agent supplied with -H).
+    #[arg(help_heading = "HTTP requests", short = 'A', long)]
+    user_agent: Option<String>,
+    /// Read the request body from a file and reuse it for each request.
+    #[arg(help_heading = "HTTP requests", long)]
+    body_file: Option<PathBuf>,
     /// Disable HTTP connection reuse.
-    #[arg(long)]
+    #[arg(help_heading = "HTTP requests", long)]
     no_connection_reuse: bool,
-    /// Maximum failed requests as a percentage (0 to 100).
-    #[arg(long, allow_hyphen_values = true)]
-    max_failure_rate: Option<f64>,
-    /// Maximum p95 request latency in milliseconds.
-    #[arg(long, allow_hyphen_values = true)]
-    max_p95_ms: Option<f64>,
-    /// Maximum p95 latency in milliseconds for each scenario step (requires --scenario).
-    #[arg(long, requires = "scenario", allow_hyphen_values = true)]
-    max_step_p95_ms: Option<f64>,
-    /// Print a machine-readable JSON summary instead of the text report.
-    #[arg(long)]
-    json: bool,
     /// Follow HTTP redirects.
-    #[arg(short = 'L', long)]
+    #[arg(help_heading = "HTTP requests", short = 'L', long)]
     follow_redirects: bool,
     /// Maximum redirects per request (requires -L; default: 10).
-    #[arg(long, requires = "follow_redirects")]
+    #[arg(help_heading = "HTTP requests", long, requires = "follow_redirects")]
     max_redirects: Option<NonZeroUsize>,
+    /// Run a JSON scenario instead of testing a single URL.
+    #[arg(help_heading = "Scenarios", long, conflicts_with_all = ["method", "headers", "body_file", "no_connection_reuse", "max_p95_ms"])]
+    scenario: Option<PathBuf>,
+    /// Validate a scenario without making HTTP requests.
+    #[arg(help_heading = "Scenarios", long, requires = "scenario", conflicts_with_all = ["auto_referer", "requests", "concurrency", "timeout", "user_agent", "duration", "rate", "verbose", "bounded_latency", "max_failure_rate", "max_step_p95_ms", "follow_redirects", "max_redirects"])]
+    validate: bool,
+    /// Derive Referer between scenario steps (requires --scenario).
+    #[arg(help_heading = "Scenarios", long, requires = "scenario")]
+    auto_referer: bool,
+    /// Print a machine-readable JSON summary instead of the text report.
+    #[arg(help_heading = "Reports and CI", long)]
+    json: bool,
+    /// Log request progress to stderr (can affect performance).
+    #[arg(help_heading = "Reports and CI", short = 'v', long)]
+    verbose: bool,
+    /// Use a bounded histogram for approximate latency percentiles.
+    #[arg(help_heading = "Reports and CI", long)]
+    bounded_latency: bool,
+    /// Maximum failed requests as a percentage (0 to 100).
+    #[arg(help_heading = "Reports and CI", long, allow_hyphen_values = true)]
+    max_failure_rate: Option<f64>,
+    /// Maximum p95 request latency in milliseconds.
+    #[arg(help_heading = "Reports and CI", long, allow_hyphen_values = true)]
+    max_p95_ms: Option<f64>,
+    /// Maximum p95 latency in milliseconds for each scenario step (requires --scenario).
+    #[arg(
+        help_heading = "Reports and CI",
+        long,
+        requires = "scenario",
+        allow_hyphen_values = true
+    )]
+    max_step_p95_ms: Option<f64>,
 }
 
 #[tokio::main]
