@@ -125,17 +125,17 @@ jobs:
         with:
           persist-credentials: false
       - name: Install pinned Rust toolchain
-        run: rustup toolchain install 1.100.0 --profile minimal --target aarch64-apple-darwin
+        run: rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-darwin
       - name: Cache Rust build dependencies
         if: github.ref_type != 'tag'
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          key: macos-latest-aarch64-1.100.0
+          key: macos-latest-aarch64-1.100.1
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build and verify the Apple Silicon binary
         run: |
           test "$(uname -m)" = arm64
-          cargo +1.100.0 build --release --locked --features distributed-transport --target aarch64-apple-darwin
+          cargo +1.100.1 build --release --locked --features distributed-transport --target aarch64-apple-darwin
           mkdir -p dist
           install -m 755 target/aarch64-apple-darwin/release/horde dist/horde-macos-arm64
           test "$(lipo -archs dist/horde-macos-arm64)" = arm64
