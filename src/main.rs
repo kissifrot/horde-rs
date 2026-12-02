@@ -65,7 +65,8 @@ enum Command {
     command(override_usage = "horde [OPTIONS] <URL>\n       horde --scenario <FILE> [OPTIONS]")
 )]
 #[command(
-    version,
+    name = "horde",
+    version = option_env!("HORDE_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
     about = "For the Horde! Run an HTTP load test from this machine.",
     arg_required_else_help = true,
     subcommand_negates_reqs = true,

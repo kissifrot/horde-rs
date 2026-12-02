@@ -3,7 +3,7 @@ name: Release packages
 on:
   push:
     branches: [main]
-    tags: ['v*-rc.*']
+    tags: ['v*.*.*']
     paths:
       - 'src/**'
       - 'Cargo.toml'
@@ -73,6 +73,7 @@ jobs:
         run: |
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export RUSTFLAGS="-C linker=musl-gcc -C target-feature=+crt-static -C strip=symbols --remap-path-prefix=$GITHUB_WORKSPACE=/horde --remap-path-prefix=$CARGO_HOME=/cargo"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then export HORDE_RELEASE_VERSION="${GITHUB_REF_NAME#v}"; fi
           cargo build --release --locked --features distributed-transport --target "$TARGET"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             revision=(--tag "$GITHUB_REF_NAME")
@@ -110,7 +111,11 @@ jobs:
           apt-get install -y "$PWD"/dist/*.deb
           test "$(dpkg-query -W -f='${Architecture}' horde-rs)" = "$ARCH"
           cmp /usr/bin/horde "dist/horde-linux-$ARCH"
-          horde --version
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            test "$(horde --version)" = "horde ${GITHUB_REF_NAME#v}"
+          else
+            horde --version
+          fi
           horde grunt --help
           horde preflight --help
           horde controller --help
@@ -135,12 +140,16 @@ jobs:
       - name: Build and verify the Apple Silicon binary
         run: |
           test "$(uname -m)" = arm64
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then export HORDE_RELEASE_VERSION="${GITHUB_REF_NAME#v}"; fi
           cargo +1.100.1 build --release --locked --features distributed-transport --target aarch64-apple-darwin
           mkdir -p dist
           install -m 755 target/aarch64-apple-darwin/release/horde dist/horde-macos-arm64
           test "$(lipo -archs dist/horde-macos-arm64)" = arm64
           codesign --force --sign - --timestamp=none dist/horde-macos-arm64
           codesign --verify --strict dist/horde-macos-arm64
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$(dist/horde-macos-arm64 --version)" = "horde ${GITHUB_REF_NAME#v}"
+          fi
           sh scripts/test-installer.sh dist/horde-macos-arm64
       - uses: actions/upload-artifact@v7.0.2
         with:
@@ -156,7 +165,7 @@ jobs:
     permissions:
       contents: write
     concurrency:
-      group: prerelease-${{ github.ref }}
+      group: release-${{ github.ref }}
     steps:
       - uses: actions/download-artifact@v8.0.2
         with:
@@ -167,7 +176,7 @@ jobs:
         with:
           name: macos-arm64
           path: dist
-      - name: Publish the GitHub prerelease
+      - name: Publish the GitHub release
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
@@ -187,5 +196,10 @@ jobs:
           packages=(*.deb)
           binaries=(horde-linux-amd64 horde-linux-arm64 horde-macos-arm64)
           sha256sum -- "${packages[@]}" "${binaries[@]}" > SHA256SUMS
+          if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then
+            flags=(--prerelease --latest=false --generate-notes)
+          else
+            flags=(--latest --notes-from-tag)
+          fi
           gh release create "$GITHUB_REF_NAME" "${packages[@]}" "${binaries[@]}" SHA256SUMS \
-            --verify-tag --prerelease --latest=false --generate-notes
+            --verify-tag "${flags[@]}"

@@ -71,16 +71,16 @@ def main():
     parser.add_argument("--architecture", choices=MACHINES, required=True)
     parser.add_argument("--output", type=Path, required=True)
     revision = parser.add_mutually_exclusive_group(required=True)
-    revision.add_argument("--tag", help="a vX.Y.Z-rc.N tag matching Cargo.toml")
+    revision.add_argument("--tag", help="a vX.Y.Z or vX.Y.Z-rc.N tag matching Cargo.toml")
     revision.add_argument("--snapshot", help="a build number followed by a short commit SHA")
     args = parser.parse_args()
     with (ROOT / "Cargo.toml").open("rb") as manifest:
         base = tomllib.load(manifest)["package"]["version"]
     if args.tag is not None:
-        match = re.fullmatch(rf"v{re.escape(base)}-rc\.([1-9][0-9]*)", args.tag)
+        match = re.fullmatch(rf"v{re.escape(base)}(?:-rc\.([1-9][0-9]*))?", args.tag)
         if not match:
-            parser.error(f"expected v{base}-rc.N, with a positive RC number")
-        version = f"{base}~rc.{match[1]}"
+            parser.error(f"expected v{base} or v{base}-rc.N, with a positive RC number")
+        version = f"{base}~rc.{match[1]}" if match[1] else base
     else:
         if not re.fullmatch(r"[1-9][0-9]*\.[0-9a-f]{12}", args.snapshot):
             parser.error("expected a snapshot identifier such as 42.0123456789ab")
