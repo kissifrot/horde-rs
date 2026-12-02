@@ -236,3 +236,14 @@
                                                                                                                             .setup{
                                                                                                                               gap:18px}
                                                                                                                             }
+
+.language {
+  padding: .25em .65em;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+}
+
+@media (max-width: 480px) {
+  header { flex-wrap: wrap; gap: .3rem 1rem; padding-block: .6rem; }
+  nav { flex-wrap: wrap; }
+}
