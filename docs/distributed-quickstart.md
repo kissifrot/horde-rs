@@ -70,7 +70,7 @@ Preflight sends no HTTP workload. Once both Grunts are ready, run the test.
 
 ```sh
 horde controller --config controller.json \
-  --requests 41 --concurrency 2 --rate 20
+  --requests 41 --concurrency 2 --rate 20 --format text
 ```
 
 The first Grunt receives 21 requests and the second 20. Each gets one
@@ -103,9 +103,26 @@ both kinds of profile if its configuration includes `target` and `scenarios`.
 
 ```sh
 horde preflight --config controller.json --scenario login
-horde controller --config controller.json \
-  --scenario login --iterations 5 --concurrency 2 --rate 4
 ```
+
+### Move a local scenario to the controller
+
+For example, these commands each budget five login iterations, with two workers
+and a target of four iteration starts per second. The second uses the controller
+and named scenario configured above.
+
+```sh
+horde --scenario examples/login.json -n 5 -c 2 --rate 4
+horde controller --config controller.json --scenario login --iterations 5 -c 2 --rate 4 --format text
+```
+
+| Setting | Local scenario | Distributed scenario |
+| --- | --- | --- |
+| Scenario source | Path to a JSON file | Name installed on each participating Grunt |
+| Iteration count | `-n 5` | `--iterations 5` shared across Grunts |
+| Report | Text by default, `--json` for JSON | JSON by default, `--format text` for text |
+| Failure threshold | `--max-failure-rate` measures failed iterations | Same, across participating Grunts |
+| Latency threshold | `--max-step-p95-ms` checks each step's p95 | `--max-p95-ms` checks the merged p95 of whole iteration durations, including waits |
 
 For a remote fleet, use the [Ansible deployment guide](scenario-deployment.md).
 
@@ -120,8 +137,6 @@ for distributed scenarios. A profile supports up to eight steps.
 Here the first Grunt receives three iterations and the second receives two.
 `--rate` counts iteration starts per second. The report includes per-step
 completed, failed and skipped counts and merged latency percentiles.
-`--max-failure-rate` applies to iterations and `--max-p95-ms` applies to
-overall iteration duration.
 
 ## Manage peers
 
