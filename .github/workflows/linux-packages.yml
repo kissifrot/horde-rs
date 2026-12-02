@@ -116,7 +116,7 @@ jobs:
           horde controller --help
 
   build-macos:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 20
     env:
       MACOSX_DEPLOYMENT_TARGET: '15.0'
@@ -130,7 +130,7 @@ jobs:
         if: github.ref_type != 'tag'
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          key: macos-15-aarch64-1.100.0
+          key: macos-latest-aarch64-1.100.0
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build and verify the Apple Silicon binary
         run: |
