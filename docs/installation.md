@@ -7,8 +7,8 @@ The installer supports Linux (AMD64 and ARM64) and macOS 15+ (Apple Silicon).
 ```
 
 The installer puts `horde` in `$HOME/.local/bin`. Add that directory to your
-PATH if needed. The installer prefers the most recently published compatible
-stable release. It selects a compatible RC if no stable release is available.
+PATH if needed. The installer checks the GitHub Latest release first, then looks for the
+most recently published compatible stable release if needed. It selects a compatible RC if no stable release is available.
 To install a specific stable version or RC, pass the tag after `--`. Set
 `HORDE_INSTALL_DIR` to change the installation directory.
 

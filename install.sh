@@ -118,8 +118,17 @@ select_release() {
 }
 
 if [ -z "$tag" ]; then
-    fetch 'https://api.github.com/repos/kissifrot/horde-rs/releases?per_page=100' "$downloads/releases.json"
-    tag=$(select_release "$downloads/releases.json") || fail "could not read the GitHub release list"
+    releases_url=https://api.github.com/repos/kissifrot/horde-rs/releases
+    if fetch "$releases_url/latest" "$downloads/latest.json" 2>/dev/null; then
+        # The latest endpoint returns one object. Reuse the list's asset checks.
+        { printf '[\n'; cat "$downloads/latest.json"; printf '\n]\n'; } > "$downloads/releases.json"
+        tag=$(select_release "$downloads/releases.json") || fail "could not read the latest GitHub release"
+        case "$tag" in *-rc.*) tag= ;; esac
+    fi
+    if [ -z "$tag" ]; then
+        fetch "$releases_url?per_page=100" "$downloads/releases.json"
+        tag=$(select_release "$downloads/releases.json") || fail "could not read the GitHub release list"
+    fi
     [ -n "$tag" ] || fail "no compatible release for $asset; you can specify a tag explicitly"
 fi
 case "$tag" in

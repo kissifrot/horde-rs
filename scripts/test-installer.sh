@@ -25,6 +25,7 @@ while [ "$1" != --output ]; do
     shift
 done
 case "$3" in
+    https://api.github.com/repos/kissifrot/horde-rs/releases/latest) asset=latest.json ;;
     https://api.github.com/repos/kissifrot/horde-rs/releases\?*) asset=releases.json ;;
     https://github.com/kissifrot/horde-rs/releases/download/"$HORDE_TEST_TAG"/*) asset=${3##*/} ;;
     *) exit 1 ;;
@@ -36,6 +37,11 @@ export PATH="$work/tools:$PATH"
 export HORDE_TEST_ASSETS="$work/assets"
 export HORDE_INSTALL_DIR="$work/local bin"
 
+export HORDE_TEST_TAG=v0.1.0
+printf '{"tag_name":"v0.1.0","draft":false,"published_at":"2026-01-04","assets":[{"name":"%s"},{"name":"SHA256SUMS"}]}\n' "$asset" > "$work/assets/latest.json"
+sh install.sh
+# A Latest release without this platform's binary must fall back to the list.
+printf '{"tag_name":"v0.1.0","draft":false,"published_at":"2026-01-04","assets":[]}\n' > "$work/assets/latest.json"
 export HORDE_TEST_TAG=v0.0.9
 sh install.sh
 export HORDE_TEST_TAG=v0.1.0-rc.1
