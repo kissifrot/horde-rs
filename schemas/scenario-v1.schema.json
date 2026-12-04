@@ -18,6 +18,17 @@
         ]
       }
     },
+    "variants": {
+      "type": "array",
+      "description": "Rows of literal string variables. Each iteration uses one row from a shuffled cycle.",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "minProperties": 1,
+        "propertyNames": { "pattern": "^[A-Za-z0-9_]+$" },
+        "additionalProperties": { "type": "string" }
+      }
+    },
     "steps": {
       "type": "array",
       "minItems": 1,

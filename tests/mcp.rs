@@ -87,7 +87,7 @@ async fn stdio_exposes_references_and_offline_tools() {
         }
 
         let listed = request!("resources/list", json!({}));
-        assert_eq!(listed["result"]["resources"].as_array().unwrap().len(), 4);
+        assert_eq!(listed["result"]["resources"].as_array().unwrap().len(), 6);
         let login = request!("resources/read", json!({"uri":"horde://reference/examples/login.json"}));
         let login = login["result"]["contents"][0]["text"].as_str().unwrap();
         assert_eq!(login, include_str!("../examples/login.json"));
@@ -98,6 +98,21 @@ async fn stdio_exposes_references_and_offline_tools() {
         let names: Vec<_> = tools["result"]["tools"]
             .as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["validate_scenario", "summarize_report"]);
+        let schema = request!("resources/read", json!({"uri":"horde://reference/schemas/browser-v1.schema.json"}));
+        assert_eq!(schema["result"]["contents"][0]["text"], include_str!("../schemas/browser-v1.schema.json"));
+        let cart = request!("resources/read", json!({"uri":"horde://reference/examples/browser-cart.json"}));
+        let cart = cart["result"]["contents"][0]["text"].as_str().unwrap()
+            .replace("HORDE_PASSWORD", "HORDE_MCP_TEST_PASSWORD");
+        let mut browser = json!({"kind":"browser", "scenario_json":cart});
+        let missing = request!("tools/call", json!({"name":"validate_scenario","arguments":browser}));
+        assert_eq!(missing["result"]["isError"], true);
+        assert!(missing["result"]["structuredContent"]["diagnostic"].as_str().unwrap().contains("sample_env"));
+        browser["sample_env"] = json!({"HORDE_MCP_TEST_PASSWORD":"dummy"});
+        let valid = request!("tools/call", json!({"name":"validate_scenario","arguments":browser}));
+        assert_eq!(valid["result"]["structuredContent"]["valid"], true);
+        browser["scenario_json"] = json!(cart.replace("wait_visible", "unknown_action"));
+        let invalid = request!("tools/call", json!({"name":"validate_scenario","arguments":browser}));
+        assert_eq!(invalid["result"]["isError"], true);
         let mut login: Value = serde_json::from_str(login).unwrap();
         login["variables"]["password"] = json!({"env": "HORDE_MCP_TEST_PASSWORD"});
         let missing = request!("tools/call", json!({
@@ -141,6 +156,77 @@ async fn stdio_exposes_references_and_offline_tools() {
     })
     .await
     .expect("MCP stdio session timed out");
+}
+
+#[tokio::test]
+async fn stdio_validates_generated_variant_scenarios() {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let mut client = Client::start(&[]).await;
+        for (kind, schema_file, step) in [
+            (
+                "http",
+                "scenario-v1.schema.json",
+                json!({
+                    "name":"Availability", "url":"http://127.0.0.1/products/{{slug}}?size={{size}}",
+                    "expect":{"body_contains":"{{slug}}"}
+                }),
+            ),
+            (
+                "browser",
+                "browser-v1.schema.json",
+                json!({
+                    "action":"goto", "url":"http://127.0.0.1/products/{{slug}}"
+                }),
+            ),
+        ] {
+            let resource = client
+                .request(
+                    "resources/read",
+                    json!({
+                        "uri":format!("horde://reference/schemas/{schema_file}")
+                    }),
+                )
+                .await;
+            let schema: Value =
+                serde_json::from_str(resource["result"]["contents"][0]["text"].as_str().unwrap())
+                    .unwrap();
+            assert_eq!(schema["properties"]["variants"]["type"], "array");
+
+            let mut draft = json!({"version":1,"steps":[step],"variants":[
+                {"slug":"cardigan","size":"S"},{"slug":"pullover","size":"M"}
+            ]});
+            if kind == "http" {
+                draft["name"] = json!("Product rotation");
+            } else {
+                draft["steps"].as_array_mut().unwrap().push(json!({
+                    "action":"click","selector":"button[data-size='{{size}}']"
+                }));
+            }
+            let validation = |doc: &Value| {
+                json!({"name":"validate_scenario","arguments":{
+                    "kind":kind,"scenario_json":doc.to_string()
+                }})
+            };
+            let valid = client.request("tools/call", validation(&draft)).await;
+            assert_eq!(
+                valid["result"]["structuredContent"],
+                json!({"valid":true,"validation":"offline"})
+            );
+
+            draft["variants"][1].as_object_mut().unwrap().remove("size");
+            let invalid = client.request("tools/call", validation(&draft)).await;
+            assert_eq!(invalid["result"]["isError"], true);
+            assert!(
+                invalid["result"]["structuredContent"]["diagnostic"]
+                    .as_str()
+                    .unwrap()
+                    .contains("variants[1]")
+            );
+        }
+        client.finish().await;
+    })
+    .await
+    .expect("MCP variant session timed out");
 }
 
 #[cfg(feature = "distributed-transport")]

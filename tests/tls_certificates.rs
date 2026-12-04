@@ -16,7 +16,7 @@ use std::{
 use tokio_rustls::rustls::{
     AlertDescription, Error, ServerConfig, ServerConnection, SignatureAlgorithm, SignatureScheme,
     StreamOwned,
-    crypto::ring,
+    crypto::aws_lc_rs,
     pki_types::{CertificateDer, PrivatePkcs8KeyDer, SubjectPublicKeyInfoDer, pem::PemObject},
     sign::{CertifiedKey, Signer, SigningKey, SingleCertAndKey},
     version::TLS13,
@@ -49,7 +49,7 @@ fn run_with_trusted_certificate(bits: u16, expect_success: bool) -> Value {
     );
     identity.keys_match().unwrap();
     // Use the same signature scheme for both keys so the test isolates key size.
-    let config = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_protocol_versions(&[&TLS13])
         .unwrap()
         .with_no_client_auth()

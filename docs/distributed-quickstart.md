@@ -1,7 +1,7 @@
 # Run a distributed test
 
 The controller divides a test budget across Grunts. Each Grunt runs a configured
-GET profile or a named HTTP scenario against its own loopback targets. Grunts authenticate
+GET profile or a named HTTP scenario against its own loopback targets, or a locally installed browser journey. Grunts authenticate
 the controller over mutual TLS, and the controller verifies each Grunt's identity.
 See the [workload diagram](distributed.md#how-distributed-mode-works).
 
@@ -129,14 +129,55 @@ For a remote fleet, use the [Ansible deployment guide](scenario-deployment.md).
 The controller checks the installed scenario and its budget on each
 assigned Grunt before starting any iterations. Install the same JSON file
 on each Grunt. Environment variables referenced by the scenario are read
-locally when the Grunt starts. Step URLs must use static literal loopback
-IPs after substitution. Steps can use forms, cookies and response data in
+locally when the Grunt starts. Each possible HTTP step URL must resolve at validation time to a literal
+loopback IP after substitution, including URLs supplied by variant rows. Steps can use forms, cookies and response data in
 later headers or bodies. Automatic redirects and HTTP proxies are disabled
-for distributed scenarios. A profile supports up to eight steps.
+for distributed HTTP scenarios. An HTTP profile supports up to eight steps.
 
 Here the first Grunt receives three iterations and the second receives two.
 `--rate` counts iteration starts per second. The report includes per-step
 completed, failed and skipped counts and merged latency percentiles.
+
+## Run a browser journey on Grunts
+
+Add a `browser_scenarios` entry to each Grunt configuration and restart
+the service after installing the same scenario bytes on each host:
+
+```json
+{"browser_scenarios": {"cart": "scenarios/browser-cart.json"}}
+```
+
+Paths are relative to the configuration file. Supply any referenced environment
+variables to the Grunt service. Install Node.js 20+, `playwright-core` and
+Chromium following the [browser setup](scenarios.md#browser-journeys).
+Node must resolve the package from the service working directory or
+`NODE_PATH`. The Grunt also honors `HORDE_CHROMIUM_PATH`.
+
+A browser profile opts the Grunt into executing the installed journey with the
+browser's network access, including redirects, embedded frames and subresources.
+Install trusted journeys and configure network access for their intended targets.
+The controller selects the profile by name. Credentials, selectors and visited
+URLs stay on the Grunt. For the bundled demo, serve the demo shop on each Grunt.
+
+```sh
+horde preflight --config controller.json --scenario cart
+horde controller --config controller.json --scenario cart --iterations 2 -c 2 --rate 1 --deadline 60
+```
+
+The named preflight checks each peer by starting Node, loading Playwright and
+launching and closing Chromium. Each failed peer reports the first unavailable
+dependency in its `error` field. The probe visits no scenario URLs. Results
+are shared for one second across concurrent checks. A controller run checks
+all assigned peers before starting work.
+
+Each iteration launches a fresh browser session. The report includes iteration
+duration (including browser startup and shutdown) and timings for each
+numbered action. Failed actions stop the iteration and later steps are counted
+as skipped. Browser profiles support up to 64 steps, with a ten-second action
+timeout. The Grunt allows 60 seconds for the whole browser run by default.
+To allow two minutes, set `"browser_run_deadline_seconds": 120` in the Grunt
+configuration and restart it. Use a longer controller deadline (for example
+`--deadline 150`) to allow time for preflight and result collection.
 
 ## Manage peers
 

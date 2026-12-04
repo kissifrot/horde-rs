@@ -81,7 +81,7 @@ impl Controller {
         key: PrivateKeyDer<'static>,
     ) -> Result<Self, BoxError> {
         let mut tls = ClientConfig::builder_with_provider(Arc::new(
-            tokio_rustls::rustls::crypto::ring::default_provider(),
+            tokio_rustls::rustls::crypto::aws_lc_rs::default_provider(),
         ))
         .with_safe_default_protocol_versions()?
         .with_root_certificates(roots)
@@ -271,12 +271,7 @@ impl Controller {
         budget: Budget,
         cancel: Cancellation,
     ) -> Result<Outcome, BoxError> {
-        let mut cancellation = cancel.subscribe();
-        let connection = tokio::select! {
-            biased;
-            _ = crate::wait_for_cancel(&mut cancellation) => return Err("submission interrupted".into()),
-            connection = timeout(IO_TIMEOUT, self.connect(grunt)) => connection??,
-        };
+        let connection = self.connect_for_submission(grunt, &cancel).await?;
         Self::drive_connected(
             connection,
             run_id,
@@ -288,6 +283,19 @@ impl Controller {
             cancel,
         )
         .await
+    }
+
+    async fn connect_for_submission(
+        &self,
+        grunt: &Grunt,
+        cancel: &Cancellation,
+    ) -> Result<GruntConnection, BoxError> {
+        let mut cancellation = cancel.subscribe();
+        tokio::select! {
+            biased;
+            _ = crate::wait_for_cancel(&mut cancellation) => Err("submission interrupted".into()),
+            connection = timeout(IO_TIMEOUT, self.connect(grunt)) => connection?,
+        }
     }
 
     async fn drive_connected(
@@ -419,7 +427,13 @@ async fn exchange(
     run_id: [u8; 16],
     operation: Operation,
 ) -> Result<Reply, BoxError> {
-    timeout(IO_TIMEOUT, async {
+    // A browser description includes a bounded headless launch on the Grunt.
+    let response_timeout = if matches!(operation, Operation::DescribeScenario { .. }) {
+        Duration::from_secs(12)
+    } else {
+        IO_TIMEOUT
+    };
+    timeout(response_timeout, async {
         write_frame(
             stream,
             &Request {

@@ -1,3 +1,4 @@
+use horde_rs::browser;
 #[cfg(feature = "distributed-transport")]
 mod distributed_cli;
 mod live_report;
@@ -5,9 +6,7 @@ mod live_report;
 mod mcp;
 mod signals;
 mod text_report;
-use clap::Parser;
-#[cfg(any(feature = "mcp", feature = "distributed-transport"))]
-use clap::Subcommand;
+use clap::{Parser, Subcommand};
 use horde_rs::scenario::{
     Counts, Scenario, ScenarioOptions, StartWindow, run_scenario_with_progress,
 };
@@ -42,9 +41,19 @@ impl std::fmt::Debug for ScenarioDiagnostic {
 
 impl Error for ScenarioDiagnostic {}
 
-#[cfg(any(feature = "mcp", feature = "distributed-transport"))]
 #[derive(Subcommand)]
 enum Command {
+    /// Run one interactive journey in headless Chromium.
+    Browser {
+        /// Browser scenario JSON file.
+        file: PathBuf,
+        /// Override the Horde User-Agent used by browser requests.
+        #[arg(short = 'A', long)]
+        user_agent: Option<String>,
+        /// Check the scenario without launching Chromium.
+        #[arg(long)]
+        validate: bool,
+    },
     #[cfg(feature = "mcp")]
     /// Serve scenario, report and configured inventory tools over MCP stdio.
     Mcp(mcp::McpArgs),
@@ -54,15 +63,8 @@ enum Command {
 }
 
 #[derive(Parser)]
-#[cfg_attr(
-    any(feature = "mcp", feature = "distributed-transport"),
-    command(
-        override_usage = "horde [OPTIONS] <URL>\n       horde --scenario <FILE> [OPTIONS]\n       horde <COMMAND>"
-    )
-)]
-#[cfg_attr(
-    not(any(feature = "mcp", feature = "distributed-transport")),
-    command(override_usage = "horde [OPTIONS] <URL>\n       horde --scenario <FILE> [OPTIONS]")
+#[command(
+    override_usage = "horde [OPTIONS] <URL>\n       horde --scenario <FILE> [OPTIONS]\n       horde <COMMAND>"
 )]
 #[command(
     name = "horde",
@@ -79,7 +81,6 @@ enum Command {
 Zug zug! Only test services you are authorized to load test."
 )]
 struct Args {
-    #[cfg(any(feature = "mcp", feature = "distributed-transport"))]
     #[command(subcommand)]
     command: Option<Command>,
     /// HTTP or HTTPS target URL.
@@ -163,9 +164,13 @@ struct Args {
 #[tokio::main]
 async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
     let args = Args::parse();
-    #[cfg(any(feature = "mcp", feature = "distributed-transport"))]
     if let Some(command) = args.command {
         return match command {
+            Command::Browser {
+                file,
+                validate,
+                user_agent,
+            } => browser::run(&file, validate, user_agent.as_deref()),
             #[cfg(feature = "mcp")]
             Command::Mcp(args) => {
                 mcp::serve(args).await?;

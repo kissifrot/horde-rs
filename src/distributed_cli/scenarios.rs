@@ -14,19 +14,33 @@ use std::{
 
 pub(super) fn load(
     paths: BTreeMap<String, PathBuf>,
+    browsers: BTreeMap<String, PathBuf>,
     user_agent: Option<String>,
+    browser_deadline: Option<Duration>,
 ) -> Result<BTreeMap<String, ScenarioProfile>, BoxError> {
-    if paths.len() > 16 {
+    if paths.len() + browsers.len() > 16 {
         return Err("configure at most 16 scenarios per Grunt".into());
+    }
+    if browsers.keys().any(|name| paths.contains_key(name)) {
+        return Err("duplicate HTTP and browser scenario name".into());
     }
     paths
         .into_iter()
-        .map(|(name, path)| {
+        .map(|(name, path)| (name, path, false))
+        .chain(browsers.into_iter().map(|(name, path)| (name, path, true)))
+        .map(|(name, path, browser)| {
             let load = || -> Result<ScenarioProfile, BoxError> {
                 let mut input = Vec::new();
                 File::open(&path)?
                     .take(MAX_SCENARIO_BYTES as u64 + 1)
                     .read_to_end(&mut input)?;
+                if browser {
+                    return ScenarioProfile::from_browser_json_with_deadline(
+                        &input,
+                        user_agent.clone(),
+                        browser_deadline,
+                    );
+                }
                 ScenarioProfile::from_json(
                     &input,
                     DEFAULT_PROFILE_LIMITS,

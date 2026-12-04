@@ -1,7 +1,7 @@
-# HTTP scenarios
+# HTTP and browser scenarios
 
-A Horde scenario describes an ordered sequence of HTTP requests, such as
-signing in and opening a protected page.
+HTTP scenarios send ordered requests. Browser journeys run actions in Chromium.
+Both support [rotating iteration data](#rotate-data-between-iterations).
 
 ## Run a local example
 
@@ -34,6 +34,61 @@ Invalid scenario files are rejected before the run. Errors identify the file and
 
 Use `horde --scenario examples/journey.json --validate` to check a scenario without sending HTTP requests. Horde performs the same loading and validation as a normal run, including resolving required environment variables. Success exits with code 0; errors are reported on stderr with a nonzero exit code. With `--json`, success prints `{"schema_version":1,"type":"scenario_validation","valid":true}`. Execution options such as concurrency, duration and thresholds cannot be combined with `--validate`. Validation does not check server responses, assertions against live responses or dynamic extraction values.
 
+## Rotate data between iterations
+
+Browser and HTTP scenarios both accept an optional `variants` array. Put
+related values on the same row. This browser example chooses a product and
+keeps its URL and size together throughout the journey:
+
+```json
+{
+  "version": 1,
+  "variants": [
+    {"slug": "cardigan", "size": "S"},
+    {"slug": "pullover", "size": "M"}
+  ],
+  "steps": [
+    {"action": "goto", "url": "http://127.0.0.1:8080/products/{{slug}}"},
+    {"action": "click", "selector": "button[data-size='{{size}}']"},
+    {"action": "click", "selector": "#add-to-cart"}
+  ]
+}
+```
+
+For HTTP, the same rows can feed a request and its assertion:
+
+```json
+{
+  "version": 1,
+  "name": "Read product availability",
+  "variants": [
+    {"slug": "cardigan", "size": "S"},
+    {"slug": "pullover", "size": "M"}
+  ],
+  "steps": [{
+    "name": "Check size",
+    "url": "http://127.0.0.1:8080/products/{{slug}}?size={{size}}",
+    "expect": {"body_contains": "{{slug}}"}
+  }]
+}
+```
+
+Each run shuffles the rows and uses every row once before reshuffling.
+Concurrent workers in one process share that rotation. A standalone
+`horde browser` invocation draws one row. Each Grunt has its own rotation,
+so two Grunts can choose the same product concurrently. Rotation distributes
+demand across the supplied rows; stock availability is determined by the shop.
+
+Use at least one row, identical column names in every row, and string values.
+Column names use letters, digits and underscores. In HTTP scenarios they must
+be distinct from static and extracted variables. Variant references work in
+HTTP request URLs, header values, bodies and assertions, and browser `url`,
+`selector`, `frame`, `dismiss_with` and literal `value` fields. Substitution
+is literal and single-pass; provide values suitable for their URL or CSS
+context. For browser scenarios without `variants`, braces keep their literal
+meaning. Environment-sourced fill values always remain literal. Distributed HTTP
+profiles check every variant URL against the Grunt's loopback destination rules.
+
 ## Variables and request bodies
 
 Define values under `variables` and use `{{name}}` in step URLs, header
@@ -58,11 +113,11 @@ For a request body, choose one of `body` (a raw string), `form` (an object of st
 
 ## Assertions and extraction
 
-An optional `expect` object checks the final response: `status` lists accepted codes (default: any 2xx), `final_url` matches the final URL, `headers` checks exact header values, and `body_contains` looks for literal UTF-8 text. All specified checks must pass. Static variables may be used in `final_url`, `headers` and `body_contains`.
+An optional `expect` object checks the final response: `status` lists accepted codes (default: any 2xx), `final_url` matches the final URL, `headers` checks exact header values, and `body_contains` looks for literal UTF-8 text. All specified checks must pass. Static variables and variant columns may be used in `final_url`, `headers` and `body_contains`.
 
 An optional `extract` object defines variables for later steps, for example `"csrf": {"from": "html", "selector": "input[name=csrf]", "attribute": "value"}`. Sources are response headers (`from: "header"`, `name`), JSON strings (`from: "json"`, JSON `pointer`), and HTML attributes (`from: "html"`, CSS `selector` and `attribute`). HTML uses the first match. Response bodies used for JSON or HTML extraction are limited to 2 MiB; missing values, invalid content or exceeding the limit fail the step. Header extraction does not buffer the body.
 
-Extracted values belong to one user and iteration, and are discarded before the next iteration. Names must be unique and cannot replace static variables; only later steps may reference them. They are not logged in verbose output. See [examples/federated-login.json](../examples/federated-login.json) for a form with a per-session CSRF token.
+Extracted values belong to one user and iteration, and are discarded before the next iteration. Names must be unique and cannot replace static variables or variant columns; only later steps may reference them. They are not logged in verbose output. See [examples/federated-login.json](../examples/federated-login.json) for a form with a per-session CSRF token.
 
 ## Login examples
 
@@ -104,3 +159,95 @@ The report shows the target start rate when set, the observed start rate and com
 The completed rate divides completed iterations by total elapsed time, including time spent finishing active iterations after the duration limit. JSON reports the rates under `scenarios.target_starts_per_second`, `scenarios.started_per_second` and `scenarios.completed_per_second`. `scenarios.start_measurement` includes the number started, `window_seconds` and `method` (`duration` or `iteration_limit`).
 
 See the [CLI reference](cli.md#ci-thresholds) for pass criteria and exit codes.
+
+## Browser journeys
+
+Use `horde browser FILE` for one local journey in a fresh headless Chromium
+session. Steps run in order in the same tab, with JavaScript, cookies and
+browser storage. The browser subcommand has its own format and runs once.
+For distributed browser runs, install a named browser profile on each
+Grunt as described in the [distributed quickstart](distributed-quickstart.md#run-a-browser-journey-on-grunts).
+
+Install Node.js 20 or later and run these commands from a directory where
+you can install the optional Playwright engine adapter:
+
+```sh
+npm install --no-save playwright-core@1.65.2
+npx playwright-core install chromium
+```
+
+Browser requests use `Horde/<version>` by default. Override it with
+`horde browser FILE --user-agent VALUE` or with `user_agent` in the Grunt configuration.
+
+Horde resolves the Node package from the working directory. To use an
+existing compatible Chromium installation, set `HORDE_CHROMIUM_PATH` to
+its executable path and skip the Chromium download.
+
+To try the cart example, serve the demo shop from the repository root:
+
+```sh
+python3 -m http.server 8080 --bind 127.0.0.1 --directory examples/browser-shop
+```
+
+From another terminal in the repository root:
+
+```sh
+export HORDE_PASSWORD=password
+horde browser examples/browser-cart.json --validate
+horde browser examples/browser-cart.json
+```
+
+The shop simulates sign-in in browser session storage using the demo
+credentials. The journey waits for the account indicator, opens the
+article, adds it, opens the cart, removes its first row and waits for
+the empty-cart message.
+
+A browser file contains `version: 1` and a non-empty `steps` array.
+Use `goto` with an absolute HTTP(S) `url`, or `click`, `fill` and
+`wait_visible` with a CSS `selector`. For `fill`, supply a string
+`value` or the name of an environment variable in `env`.
+Use `click_if_visible` for optional controls such as consent banners. It waits
+up to three seconds for visibility and continues if the control stays absent
+or hidden. Once visible, the control gets the normal action timeout to become clickable.
+If it disappears before the click completes, the journey can continue.
+On a keyboard-accessible button, set `"activation": "enter"` to activate it
+with Enter even when an overlay intercepts pointer input.
+For a banner that can appear while a click is pending, add `dismiss_with` to
+that `click` step. Its CSS selector identifies the page-level dismiss button.
+Horde clicks it when visible and waits for it to disappear before resuming the target click.
+The handler is active only for that step.
+For an element inside an iframe, add `frame` with the CSS selector of the
+iframe on the page. The action waits for the frame and the target element.
+Use `wait_url` with the exact absolute URL to verify a redirect in the main
+tab, including any query string or fragment. This step waits for the
+application to navigate.
+Actions wait up to 30 seconds. Target one element per action.
+Use `wait_visible` for an application-specific success indicator after
+asynchronous actions. A failed step stops the journey with a nonzero exit
+status. Validation checks the structure, URLs and required environment
+variables offline. Selectors are evaluated during execution.
+
+### Replay the local QLF cart journey
+
+The local file `examples/panier-qlf.json` is ignored by Git. It opens the
+collection, adds the product and size drawn from its variants, checks the quantity changes,
+signs in and selects home delivery. It then fills the CVC in the Adyen test
+iframe, clicks the visible Adyen payment button and checks the confirmation URL.
+With the browser dependencies installed
+as above, run these commands from the repository root in Bash or Zsh.
+The prompts keep credentials out of the scenario and shell history.
+
+```sh
+printf 'QLF login: '
+read -r QLF_LOGIN
+printf 'QLF password: '
+read -rs QLF_PASSWORD
+printf '\n'
+printf 'Adyen test CVC: '
+read -rs QLF_CVC
+printf '\n'
+export QLF_LOGIN QLF_PASSWORD QLF_CVC
+horde browser examples/panier-qlf.json --validate
+horde browser examples/panier-qlf.json
+unset QLF_LOGIN QLF_PASSWORD QLF_CVC
+```

@@ -94,6 +94,8 @@ struct ScenarioFile {
     name: String,
     #[serde(default)]
     variables: BTreeMap<String, VariableFile>,
+    #[serde(default)]
+    variants: Vec<crate::variants::Row>,
     steps: Vec<StepFile>,
 }
 
@@ -162,7 +164,10 @@ fn valid_variable_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn expand(input: &str, variables: &BTreeMap<String, String>) -> Result<String, RunError> {
+pub(crate) fn expand(
+    input: &str,
+    variables: &BTreeMap<String, String>,
+) -> Result<String, RunError> {
     let mut rest = input;
     let mut output = String::with_capacity(input.len());
     while let Some(start) = rest.find("{{") {
@@ -465,6 +470,7 @@ mod tests {
 pub struct Scenario {
     pub name: String,
     steps: Vec<Step>,
+    variants: Vec<crate::variants::Row>,
     #[cfg(feature = "distributed-transport")]
     direct_only: bool,
 }
@@ -483,6 +489,7 @@ struct Step {
     json_body: Option<JsonTemplate>,
     wait: Duration,
     expect: Expect,
+    variant_expects: Vec<Expect>,
     extract: BTreeMap<String, Extract>,
 }
 
@@ -492,6 +499,67 @@ struct Expect {
     final_url: Option<Url>,
     body_contains: Option<Bytes>,
     headers: HeaderMap,
+}
+
+impl ExpectFile {
+    fn compile(
+        &self,
+        variables: &BTreeMap<String, String>,
+        context: &impl Fn(&str, &str) -> String,
+    ) -> Result<Expect, RunError> {
+        let final_url = self
+            .final_url
+            .as_ref()
+            .map(|url| -> Result<Url, RunError> {
+                let expanded = expand(url, variables)
+                    .map_err(|error| context("expect.final_url", &error.to_string()))?;
+                let url: Url = expanded.parse().map_err(|_| {
+                    context("expect.final_url", "expected an absolute HTTP or HTTPS URL")
+                })?;
+                if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+                    return Err(context(
+                        "expect.final_url",
+                        "expected an absolute HTTP or HTTPS URL",
+                    )
+                    .into());
+                }
+                Ok(url)
+            })
+            .transpose()?;
+        let body_contains = self
+            .body_contains
+            .as_ref()
+            .map(|body| {
+                expand(body, variables)
+                    .map_err(|error| context("expect.body_contains", &error.to_string()))
+            })
+            .transpose()?;
+        if body_contains.as_ref().is_some_and(String::is_empty) {
+            return Err(context(
+                "expect.body_contains",
+                "expected body text must not be empty after variable substitution",
+            )
+            .into());
+        }
+        let mut expected_headers = HeaderMap::new();
+        for (name, value) in &self.headers {
+            expected_headers.insert(
+                HeaderName::from_bytes(name.as_bytes())
+                    .map_err(|_| context("expect.headers", "invalid header name"))?,
+                HeaderValue::from_str(
+                    &expand(value, variables)
+                        .map_err(|error| context("expect.headers", &error.to_string()))?,
+                )
+                .map_err(|_| context("expect.headers", "invalid header value"))?,
+            );
+        }
+        Ok(Expect {
+            status: self.status.clone(),
+            final_url,
+            body_contains: body_contains.map(Bytes::from),
+            headers: expected_headers,
+        })
+    }
 }
 
 fn validate_url(value: &str) -> Result<Url, RunError> {
@@ -735,7 +803,16 @@ impl Scenario {
             })
             .collect::<Result<_, String>>()?;
         let mut names = std::collections::HashSet::new();
+        crate::variants::validate(&file.variants)?;
         let mut available = std::collections::HashSet::new();
+        if let Some(row) = file.variants.first() {
+            for name in row.keys() {
+                if variables.contains_key(name) {
+                    return Err(format!("duplicate scenario variable: {name}").into());
+                }
+                available.insert(name.clone());
+            }
+        }
         let mut steps = Vec::with_capacity(file.steps.len());
         for (index, step) in file.steps.into_iter().enumerate() {
             let context = |field: &str, reason: &str| {
@@ -750,6 +827,16 @@ impl Scenario {
             }
             let url_template = Template::compile(&step.url, &variables, &available)
                 .map_err(|error| context("url", &error.to_string()))?;
+            if url_template.dynamic {
+                for (i, row) in file.variants.iter().enumerate() {
+                    // Templates using a previous step's extraction can only be checked at runtime.
+                    if let Ok(url) = url_template.render(row) {
+                        validate_url(&url).map_err(|_| {
+                            context("url", &format!("invalid HTTP(S) URL for variants[{i}]"))
+                        })?;
+                    }
+                }
+            }
             let (url, dynamic_url) = if url_template.dynamic {
                 (None, Some(url_template))
             } else {
@@ -770,6 +857,16 @@ impl Scenario {
                 let value = Template::compile(&value, &variables, &available)
                     .map_err(|error| context("headers", &error.to_string()))?;
                 if value.dynamic {
+                    for (i, row) in file.variants.iter().enumerate() {
+                        if let Ok(rendered) = value.render(row) {
+                            HeaderValue::from_str(&rendered).map_err(|_| {
+                                context(
+                                    "headers",
+                                    &format!("invalid header value for variants[{i}]"),
+                                )
+                            })?;
+                        }
+                    }
                     dynamic_headers.push((key, value));
                 } else {
                     headers.insert(
@@ -830,60 +927,21 @@ impl Scenario {
             {
                 headers.insert(CONTENT_TYPE, HeaderValue::from_static(value));
             }
-            let expect = if let Some(expect) = step.expect {
-                let final_url = expect
-                    .final_url
-                    .map(|url| -> Result<Url, RunError> {
-                        let expanded = expand(&url, &variables)
-                            .map_err(|error| context("expect.final_url", &error.to_string()))?;
-                        let url: Url = expanded.parse().map_err(|_| {
-                            context("expect.final_url", "expected an absolute HTTP or HTTPS URL")
-                        })?;
-                        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-                            return Err(context(
-                                "expect.final_url",
-                                "expected an absolute HTTP or HTTPS URL",
-                            )
-                            .into());
+            let mut expect = Expect::default();
+            let mut variant_expects = Vec::new();
+            if let Some(file_expect) = &step.expect {
+                match file_expect.compile(&variables, &context) {
+                    Ok(compiled) => expect = compiled,
+                    Err(error) if file.variants.is_empty() => return Err(error),
+                    Err(_) => {
+                        for row in &file.variants {
+                            let mut bindings = variables.clone();
+                            bindings.extend(row.clone());
+                            variant_expects.push(file_expect.compile(&bindings, &context)?);
                         }
-                        Ok(url)
-                    })
-                    .transpose()?;
-                let body_contains = expect
-                    .body_contains
-                    .map(|body| {
-                        expand(&body, &variables)
-                            .map_err(|error| context("expect.body_contains", &error.to_string()))
-                    })
-                    .transpose()?;
-                if body_contains.as_ref().is_some_and(String::is_empty) {
-                    return Err(context(
-                        "expect.body_contains",
-                        "expected body text must not be empty after variable substitution",
-                    )
-                    .into());
+                    }
                 }
-                let mut expected_headers = HeaderMap::new();
-                for (name, value) in expect.headers {
-                    expected_headers.insert(
-                        HeaderName::from_bytes(name.as_bytes())
-                            .map_err(|_| context("expect.headers", "invalid header name"))?,
-                        HeaderValue::from_str(
-                            &expand(&value, &variables)
-                                .map_err(|error| context("expect.headers", &error.to_string()))?,
-                        )
-                        .map_err(|_| context("expect.headers", "invalid header value"))?,
-                    );
-                }
-                Expect {
-                    status: expect.status,
-                    final_url,
-                    body_contains: body_contains.map(Bytes::from),
-                    headers: expected_headers,
-                }
-            } else {
-                Expect::default()
-            };
+            }
             let mut extract = BTreeMap::new();
             for (name, source) in step.extract {
                 if variables.contains_key(&name) || !available.insert(name.clone()) {
@@ -948,11 +1006,13 @@ impl Scenario {
                 json_body,
                 wait: Duration::from_millis(step.wait_ms),
                 expect,
+                variant_expects,
                 extract,
             });
         }
         Ok(Self {
             name: file.name,
+            variants: file.variants,
             steps,
             #[cfg(feature = "distributed-transport")]
             direct_only: false,
@@ -962,16 +1022,29 @@ impl Scenario {
     #[cfg(feature = "distributed-transport")]
     pub(crate) fn restrict_to_loopback(&mut self) -> Result<(), RunError> {
         for step in &self.steps {
-            let loopback = step
-                .url
-                .as_ref()
-                .and_then(Url::host_str)
-                .and_then(|host| {
-                    host.trim_matches(['[', ']'])
-                        .parse::<std::net::IpAddr>()
-                        .ok()
-                })
-                .is_some_and(|ip| ip.to_canonical().is_loopback());
+            let is_loopback = |url: &Url| {
+                url.host_str()
+                    .and_then(|host| {
+                        host.trim_matches(['[', ']'])
+                            .parse::<std::net::IpAddr>()
+                            .ok()
+                    })
+                    .is_some_and(|ip| ip.to_canonical().is_loopback())
+            };
+            let loopback = match &step.dynamic_url {
+                Some(template) => {
+                    !self.variants.is_empty()
+                        && self.variants.iter().all(|row| {
+                            template
+                                .render(row)
+                                .ok()
+                                .and_then(|url| validate_url(&url).ok())
+                                .as_ref()
+                                .is_some_and(is_loopback)
+                        })
+                }
+                None => step.url.as_ref().is_some_and(is_loopback),
+            };
             if !loopback {
                 return Err(
                     "distributed scenario steps require a static literal loopback IP".into(),
@@ -1323,10 +1396,13 @@ async fn run_scenario_impl(
         return Ok(None);
     }
     let user_agent = reqwest::header::HeaderValue::from_str(
-        user_agent
-            .as_deref()
-            .unwrap_or(concat!("Horde/", env!("CARGO_PKG_VERSION"))),
+        user_agent.as_deref().unwrap_or(crate::DEFAULT_USER_AGENT),
     )?;
+    let deck = (!scenario.variants.is_empty()).then(|| {
+        Arc::new(Mutex::new(crate::variants::Deck::new(
+            scenario.variants.len(),
+        )))
+    });
     let scenario = Arc::new(scenario);
     let next = Arc::new(AtomicUsize::new(0));
     let mut tasks = tokio::task::JoinSet::new();
@@ -1355,6 +1431,7 @@ async fn run_scenario_impl(
         let worker_cancel = cancel.clone();
         let progress = worker_progress.clone();
         let scenario = Arc::clone(&scenario);
+        let deck = deck.clone();
         let next = Arc::clone(&next);
         let next_start = next_start.clone();
         let client = Client::builder()
@@ -1407,7 +1484,8 @@ async fn run_scenario_impl(
                     }
                     let mut run_failed = false;
                     // Extracted values are isolated per user and reset for each iteration.
-                    let mut variables = BTreeMap::new();
+                    let variant = deck.as_ref().map(|deck| deck.lock().unwrap().draw());
+                    let mut variables = variant.map(|i| scenario.variants[i].clone()).unwrap_or_default();
                     for (index, step) in scenario.steps.iter().enumerate() {
                         if !step.wait.is_zero() {
                             if verbose {
@@ -1467,6 +1545,7 @@ async fn run_scenario_impl(
                         } else {
                             request.send().await.map_err(crate::redirect::RedirectError::Request)
                         };
+                        let expect = variant.and_then(|i| step.variant_expects.get(i)).unwrap_or(&step.expect);
                         let failed = match result {
                             Ok(response) => {
                                 if auto_referer {
@@ -1474,14 +1553,14 @@ async fn run_scenario_impl(
                                 }
                                 status = Some(response.status().as_u16());
                                 let code = response.status().as_u16();
-                                let status_matches = step.expect.status.as_ref().map_or_else(|| response.status().is_success(), |allowed| allowed.contains(&code));
+                                let status_matches = expect.status.as_ref().map_or_else(|| response.status().is_success(), |allowed| allowed.contains(&code));
                                 http_error = !status_matches;
-                                url_assertion_error = step.expect.final_url.as_ref().is_some_and(|expected| expected != response.url());
-                                header_assertion_error = step.expect.headers.iter().any(|(name, value)| !response.headers().get_all(name).iter().any(|actual| actual == value));
+                                url_assertion_error = expect.final_url.as_ref().is_some_and(|expected| expected != response.url());
+                                header_assertion_error = expect.headers.iter().any(|(name, value)| !response.headers().get_all(name).iter().any(|actual| actual == value));
                                 let headers = if step.extract.is_empty() { HeaderMap::new() } else { response.headers().clone() };
                                 let capture_body = step.extract.values().any(|source| matches!(source, Extract::Json(_) | Extract::Html { .. }));
                                 let mut captured = Vec::new();
-                                let mut found = step.expect.body_contains.is_none();
+                                let mut found = expect.body_contains.is_none();
                                 let mut tail = Vec::new();
                                 let mut body = response.bytes_stream();
                                 while let Some(chunk) = body.next().await {
@@ -1500,7 +1579,7 @@ async fn run_scenario_impl(
                                                 }
                                                 captured.extend_from_slice(&chunk);
                                             }
-                                            if let Some(needle) = step.expect.body_contains.as_ref().filter(|_| !found) {
+                                            if let Some(needle) = expect.body_contains.as_ref().filter(|_| !found) {
                                                 let keep = needle.len() - 1;
                                                 let prefix = keep.min(chunk.len());
                                                 tail.extend_from_slice(&chunk[..prefix]);

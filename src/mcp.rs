@@ -19,6 +19,16 @@ const VALIDATE: &str = "validate_scenario";
 const SUMMARIZE: &str = "summarize_report";
 const REFERENCES: &[(&str, &str, &str)] = &[
     (
+        "horde://reference/schemas/browser-v1.schema.json",
+        "browser-v1.schema.json",
+        crate::browser::SCHEMA,
+    ),
+    (
+        "horde://reference/examples/browser-cart.json",
+        "browser-cart.json",
+        include_str!("../examples/browser-cart.json"),
+    ),
+    (
         "horde://reference/schemas/scenario-v1.schema.json",
         "scenario-v1.schema.json",
         include_str!("../schemas/scenario-v1.schema.json"),
@@ -78,8 +88,11 @@ impl ServerHandler for Horde {
         )
         .with_server_info(Implementation::new("horde", env!("CARGO_PKG_VERSION")))
         .with_instructions(
-            "Use the scenario schema and examples in resources to draft a Horde JSON scenario. \
-             Validate the draft offline with validate_scenario. Use dummy environment values for \
+            "For HTTP requests, draft using scenario-v1.schema.json and the HTTP examples. \
+             For browser clicks and form fields, use browser-v1.schema.json and browser-cart.json. \
+             To rotate data in either kind, put rows with identical string columns in variants and reference \
+             them as {{column}}. Each Grunt shuffles its rows and uses one whole row per iteration. \
+             Call validate_scenario with kind http (default) or browser. Use dummy environment values for \
              validation and keep real credentials in the environment of the separately launched CLI.",
         )
     }
@@ -117,12 +130,13 @@ impl ServerHandler for Horde {
         let tools = vec![
             read_only_tool(
                 VALIDATE,
-                "Validate a Horde v1 scenario offline using the CLI scenario validator.",
+                "Validate an HTTP or browser v1 scenario offline using its CLI validator.",
                 json!({
                     "type": "object",
                     "required": ["scenario_json"],
                     "additionalProperties": false,
                     "properties": {
+                        "kind": {"type": "string", "enum": ["http", "browser"], "default": "http"},
                         "scenario_json": {"type": "string", "description": "Complete JSON scenario document."},
                         "sample_env": {
                             "type": "object",
@@ -158,7 +172,7 @@ impl ServerHandler for Horde {
         let arguments = Value::Object(request.arguments.unwrap_or_default());
         let result = match request.name.as_ref() {
             VALIDATE => serde_json::from_value(arguments)
-                .map_err(|_| "Expected scenario_json and optional string-valued sample_env.")
+                .map_err(|_| "Expected scenario_json, optional kind (http or browser), and optional string-valued sample_env.")
                 .map(validate_scenario),
             SUMMARIZE => serde_json::from_value::<ReportArguments>(arguments)
                 .map_err(|_| "Expected a report object.")
@@ -199,9 +213,19 @@ fn read_only_tool(name: &'static str, description: &'static str, input_schema: V
     .with_annotations(ToolAnnotations::new().read_only(true).open_world(false))
 }
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ScenarioKind {
+    #[default]
+    Http,
+    Browser,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ValidationArguments {
+    #[serde(default)]
+    kind: ScenarioKind,
     scenario_json: String,
     #[serde(default)]
     sample_env: BTreeMap<String, String>,
@@ -209,12 +233,22 @@ struct ValidationArguments {
 
 fn validate_scenario(arguments: ValidationArguments) -> CallToolResult {
     let mut missing_sample = None;
-    let validation = Scenario::from_json_with_env(arguments.scenario_json.as_bytes(), |name| {
-        arguments.sample_env.get(name).cloned().ok_or_else(|| {
+    let mut lookup = |name: &str| {
+        let value = arguments.sample_env.get(name).cloned();
+        if value.is_none() {
             missing_sample = Some(name.to_owned());
-            VarError::NotPresent
-        })
-    });
+        }
+        value
+    };
+    let input = arguments.scenario_json.as_bytes();
+    let validation = match arguments.kind {
+        ScenarioKind::Http => {
+            Scenario::from_json_with_env(input, |name| lookup(name).ok_or(VarError::NotPresent))
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        }
+        ScenarioKind::Browser => crate::browser::prepare(input, lookup).map(|_| ()),
+    };
     match validation {
         Ok(_) => CallToolResult::structured(json!({
             "valid": true,
@@ -223,7 +257,7 @@ fn validate_scenario(arguments: ValidationArguments) -> CallToolResult {
         Err(error) => {
             let diagnostic = match missing_sample {
                 Some(name) => format!("Provide a dummy value for {name} in sample_env."),
-                None => error.to_string(),
+                None => error,
             };
             CallToolResult::structured_error(json!({
                 "valid": false,

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Demo article</title>
+<h1>Demo article</h1>
+<button id="add-to-cart" disabled>Add to cart</button>
+<button id="cart">Cart</button>
+<section hidden>
+  <table id="cart-items"><tbody></tbody></table>
+  <p id="empty-cart">Your cart is empty</p>
+</section>
+<script>
+  const add = document.querySelector('#add-to-cart');
+  const rows = document.querySelector('tbody');
+  const empty = document.querySelector('#empty-cart');
+  add.disabled = sessionStorage.getItem('demo-login') !== 'yes';
+  add.onclick = () => {
+    const row = rows.insertRow();
+    row.insertCell().textContent = 'Demo article';
+    const remove = document.createElement('button');
+    remove.className = 'remove';
+    remove.textContent = 'Remove';
+    remove.onclick = () => {
+      row.remove();
+      empty.hidden = rows.rows.length > 0;
+    };
+    row.insertCell().append(remove);
+    empty.hidden = true;
+  };
+  document.querySelector('#cart').onclick = () => document.querySelector('section').hidden = false;
+</script></html>

@@ -43,6 +43,7 @@ load to services you are authorized to test.
 | --- | --- |
 | Test a URL, set a rate or send a request body | [CLI and reports](docs/cli.md) |
 | Replay a login flow with cookies or variables | [HTTP scenarios](docs/scenarios.md) |
+| Exercise buttons, fields and JavaScript in Chromium | [Browser journeys](docs/scenarios.md#browser-journeys) |
 | Make a CI job fail on errors or slow responses | [CI thresholds](docs/cli.md#ci-thresholds) |
 | Split a test across agents | [Distributed quickstart](docs/distributed-quickstart.md) |
 

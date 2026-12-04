@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "steps": [
+    {"action": "goto", "url": "http://127.0.0.1:8080/"},
+    {"action": "click", "selector": "form #login-buton"},
+    {"action": "fill", "selector": "input[name=username]", "value": "login"},
+    {"action": "fill", "selector": "input[name=password]", "env": "HORDE_PASSWORD"},
+    {"action": "click", "selector": "button[type=submit]"},
+    {"action": "wait_visible", "selector": "#account"},
+    {"action": "goto", "url": "http://127.0.0.1:8080/article/an-article"},
+    {"action": "click", "selector": "#add-to-cart"},
+    {"action": "click", "selector": "#cart"},
+    {"action": "click", "selector": "#cart-items tbody tr:first-child .remove"},
+    {"action": "wait_visible", "selector": "#empty-cart"}
+  ]
+}

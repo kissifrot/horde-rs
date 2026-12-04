@@ -1106,3 +1106,61 @@ fn extraction_accepts_limit_and_rejects_larger_bodies() {
         }
     }
 }
+
+#[test]
+fn variant_rows_are_balanced_across_users_and_shared_across_steps() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let mut paths = Vec::new();
+        for _ in 0..12 {
+            let (mut stream, _) = common::accept(&listener);
+            let mut reader = BufReader::new(&stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let path = line.split_whitespace().nth(1).unwrap().to_owned();
+            let (_, product) = path.rsplit_once('/').unwrap();
+            let mut headers = Vec::new();
+            loop {
+                line.clear();
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+                headers.push(line.trim().to_ascii_lowercase());
+            }
+            assert!(headers.contains(&format!("x-product: {product}")));
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{product}",
+                product.len()
+            )
+            .unwrap();
+            paths.push(path);
+        }
+        paths
+    });
+    let path = std::env::temp_dir().join(format!("horde-variants-{}.json", std::process::id()));
+    let step = |name| {
+        serde_json::json!({"name":name,"url":format!("http://{address}/{name}/{{{{product}}}}"),
+        "headers":{"X-Product":"{{product}}"},"expect":{"body_contains":"{{product}}"}})
+    };
+    let doc = serde_json::json!({"version":1,"name":"rotation","variants":[{"product":"a"},{"product":"b"},{"product":"c"}],
+        "steps":[step("view"),step("cart")]});
+    std::fs::write(&path, doc.to_string()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_horde"))
+        .arg("--scenario")
+        .arg(&path)
+        .args(["-n", "6", "-c", "3", "--json", "--max-failure-rate", "0"])
+        .output_timeout()
+        .unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let paths = server.join().unwrap();
+    for step in ["view", "cart"] {
+        for item in ["a", "b", "c"] {
+            let expected = format!("/{step}/{item}");
+            assert_eq!(paths.iter().filter(|p| **p == expected).count(), 2);
+        }
+    }
+}

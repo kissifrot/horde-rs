@@ -190,6 +190,9 @@ struct GruntConfig {
     target: Option<reqwest::Url>,
     #[serde(default)]
     scenarios: BTreeMap<String, PathBuf>,
+    #[serde(default)]
+    browser_scenarios: BTreeMap<String, PathBuf>,
+    browser_run_deadline_seconds: Option<std::num::NonZeroU64>,
     user_agent: Option<String>,
     controller_cert: Vec<PathBuf>,
     tls: Identity,
@@ -259,7 +262,11 @@ impl GruntArgs {
             for cert in &mut settings.controller_cert {
                 *cert = directory.join(&*cert);
             }
-            for scenario in settings.scenarios.values_mut() {
+            for scenario in settings
+                .scenarios
+                .values_mut()
+                .chain(settings.browser_scenarios.values_mut())
+            {
                 *scenario = directory.join(&*scenario);
             }
             Ok(settings)
@@ -269,6 +276,8 @@ impl GruntArgs {
                 allow_controller_ip: self.allow_controller_ip,
                 target: self.target,
                 scenarios: BTreeMap::new(),
+                browser_scenarios: BTreeMap::new(),
+                browser_run_deadline_seconds: None,
                 user_agent: None,
                 controller_cert: self.controller_cert,
                 tls: self.identity.load()?,
@@ -449,7 +458,13 @@ async fn serve(
         .transpose()?
         .into_iter()
         .collect();
-    let scenarios = scenarios::load(args.scenarios, args.user_agent)?;
+    let scenarios = scenarios::load(
+        args.scenarios,
+        args.browser_scenarios,
+        args.user_agent,
+        args.browser_run_deadline_seconds
+            .map(|v| Duration::from_secs(v.get())),
+    )?;
     let endpoint = Endpoint::with_profiles(
         vec![certificate(&args.tls.cert)?],
         args.tls.key()?,

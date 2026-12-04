@@ -109,6 +109,9 @@ pub enum ErrorCode {
     Capacity,
     Rejected,
     ScenarioRevisionMismatch,
+    NodeUnavailable,
+    PlaywrightUnavailable,
+    ChromiumUnavailable,
 }
 
 /// The protocol selects a locally configured plan and cannot supply target or resource settings.
@@ -137,6 +140,8 @@ pub struct EndpointLimits {
 }
 
 pub struct Endpoint {
+    // Share a probe across concurrent descriptions on this host.
+    browser_probe: tokio::sync::Mutex<Option<(Instant, Result<(), ErrorCode>)>>,
     listener_policy: ListenerPolicy,
     tls: TlsAcceptor,
     controllers: Vec<CertificateDer<'static>>,
@@ -349,7 +354,7 @@ impl Endpoint {
         {
             return Err("invalid Grunt endpoint configuration".into());
         }
-        let crypto = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+        let crypto = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
         let verifier =
             WebPkiClientVerifier::builder_with_provider(Arc::new(controller_roots), crypto.clone())
                 .build()?;
@@ -364,6 +369,7 @@ impl Endpoint {
         let mut epoch = [0; 16];
         getrandom::fill(&mut epoch).map_err(|_| "could not generate Grunt epoch")?;
         Ok(Arc::new(Self {
+            browser_probe: Default::default(),
             listener_policy,
             tls: TlsAcceptor::from(Arc::new(tls)),
             controllers,
@@ -467,12 +473,12 @@ impl Endpoint {
                     continue;
                 }
             }
-            let reply = self.handle(controller, session.id, request);
+            let reply = self.handle(controller, session.id, request).await;
             timeout(self.config.frame_timeout, write_frame(&mut stream, &reply)).await??;
         }
     }
 
-    fn handle(self: &Arc<Self>, controller: usize, session: u64, request: Request) -> Reply {
+    async fn handle(self: &Arc<Self>, controller: usize, session: u64, request: Request) -> Reply {
         let error = |code| Reply::Error { code };
         if request.version != VERSION {
             return error(ErrorCode::UnsupportedVersion);
@@ -486,6 +492,16 @@ impl Endpoint {
         if let Operation::DescribeScenario { profile, budget } = &request.operation {
             return match self.profiles.scenarios.get(profile) {
                 Some(job) if budget.is_none_or(|budget| job.validate_budget(budget).is_ok()) => {
+                    if job.uses_browser() {
+                        let mut probe = self.browser_probe.lock().await;
+                        if probe.is_none_or(|(time, _)| time.elapsed() >= Duration::from_secs(1)) {
+                            let result = ScenarioProfile::probe_browser().await;
+                            *probe = Some((Instant::now(), result));
+                        }
+                        if let Some((_, Err(reason))) = *probe {
+                            return error(reason);
+                        }
+                    }
                     Reply::ScenarioProfile {
                         description: job.description.clone(),
                     }

@@ -27,6 +27,27 @@ jobs:
       - name: Test benchmark tools
         timeout-minutes: 5
         run: python3 -m unittest discover -s benchmarks -p 'test_*.py'
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3
+      - name: Build Horde
+        run: cargo build --locked --bin horde
+      - name: Install browser test dependencies
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" playwright-core@1.65.2
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright-core" install --with-deps chromium
+      - name: Test browser journeys and missing runtimes
+        env:
+          NODE_PATH: ${{ runner.temp }}/browser/node_modules
+        run: python3 tests/browser_journey.py
+      - name: Test browser execution, missing dependencies and staggered Grunt preflight
+        env:
+          NODE_PATH: ${{ runner.temp }}/browser/node_modules
+        run: cargo test --locked --features distributed-transport --test distributed_cli distributed_browser_preflight_and_execution -- --ignored
   distributed-pilot:
     runs-on: ubuntu-latest
     timeout-minutes: 15

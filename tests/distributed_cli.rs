@@ -194,12 +194,16 @@ fn report(output: &Output) -> Value {
 }
 
 fn scenario_grunt(directory: &Scratch, config_name: &str, file: &str) -> Command {
+    profile_grunt(directory, config_name, file, "scenarios")
+}
+
+fn profile_grunt(directory: &Scratch, config_name: &str, file: &str, kind: &str) -> Command {
     let config = directory.0.join(config_name);
     std::fs::write(
         &config,
         serde_json::json!({
             "listen": "127.0.0.1:0",
-            "scenarios": {"journey": file},
+            (kind): {"journey": file},
             "controller_cert": [fixture("controller.der")],
             "tls": {
                 "ca": [fixture("ca.der")],
@@ -262,8 +266,12 @@ fn distributed_scenario_splits_iterations_and_merges_steps() {
         ],
     });
     std::fs::write(scratch.0.join("scenario.json"), scenario.to_string()).unwrap();
-    let (first, _first) =
-        start_grunt_command(scenario_grunt(&scratch, "first.json", "scenario.json"));
+    // A Grunt serving HTTP profiles must also work on a host without browser tooling.
+    let mut minimal_grunt = scenario_grunt(&scratch, "first.json", "scenario.json");
+    minimal_grunt
+        .env("PATH", scratch.0.join("no-executables"))
+        .env("HORDE_CHROMIUM_PATH", scratch.0.join("no-chromium"));
+    let (first, _first) = start_grunt_command(minimal_grunt);
     let (second, _second) =
         start_grunt_command(scenario_grunt(&scratch, "second.json", "scenario.json"));
     let preflight = inventory_command(&scratch, &[first, second], "preflight")
@@ -950,4 +958,140 @@ fn abrupt_grunt_exit_marks_it_missing_and_preserves_healthy_share() {
         );
     }
     healthy_server.join().unwrap();
+}
+
+#[test]
+#[ignore = "CI browser job provides Node.js, playwright-core and Chromium"]
+fn distributed_browser_preflight_and_execution() {
+    let scratch = Scratch::new("distributed-browser");
+    // All four peers use the same installed bytes. Validate more than eight steps.
+    let mut shop = Command::new("python3");
+    shop.args([
+        "-u",
+        "-c",
+        concat!(
+            "from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler\n",
+            "s = ThreadingHTTPServer(('127.0.0.1', 0), SimpleHTTPRequestHandler)\n",
+            "print('127.0.0.1:%d' % s.server_port)\ns.serve_forever()"
+        ),
+    ])
+    .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/browser-shop"));
+    let (shop_address, _shop) = start_grunt_command(shop);
+    let mut scenario: Value = serde_json::from_str(
+        &include_str!("../examples/browser-cart.json")
+            .replace("127.0.0.1:8080", &shop_address.to_string()),
+    )
+    .unwrap();
+    scenario["variants"] = serde_json::json!([{"product":"first"},{"product":"second"}]);
+    scenario["steps"][0]["url"] = format!("http://{shop_address}/?product={{{{product}}}}").into();
+    let steps = scenario["steps"].as_array_mut().unwrap();
+    steps.resize(
+        26,
+        serde_json::json!({"action":"wait_visible","selector":"#empty-cart"}),
+    );
+    std::fs::write(scratch.0.join("browser.json"), scenario.to_string()).unwrap();
+    let grunt = |name| {
+        let mut command = profile_grunt(&scratch, name, "browser.json", "browser_scenarios");
+        command.env("HORDE_PASSWORD", "password");
+        command
+    };
+    let (ready, _ready) = start_grunt_command(grunt("ready.json"));
+    let mut node = grunt("node.json");
+    node.env("PATH", scratch.0.join("no-node"));
+    let (node, _node) = start_grunt_command(node);
+    let mut playwright = grunt("playwright.json");
+    // Hold the repaired peer's successful probe open beyond the fast peer's
+    // three-second idle timeout. Browser iterations run at normal speed.
+    std::fs::write(
+        scratch.0.join("slow-preflight.cjs"),
+        "if (!process.argv.includes('measure')) process.once('beforeExit', () => setTimeout(() => {}, 5000));",
+    )
+    .unwrap();
+    playwright
+        .current_dir(&scratch.0)
+        .env_remove("NODE_PATH")
+        .env("NODE_OPTIONS", "--require=./slow-preflight.cjs");
+    let (playwright, _playwright) = start_grunt_command(playwright);
+    let mut chromium = grunt("chromium.json");
+    chromium.env("HORDE_CHROMIUM_PATH", scratch.0.join("missing-chromium"));
+    let (chromium, _chromium) = start_grunt_command(chromium);
+    let peers = [ready, node, playwright, chromium];
+    let check = inventory_command(&scratch, &peers, "preflight")
+        .args(["--scenario", "journey"])
+        .output_timeout()
+        .unwrap();
+    assert!(!check.status.success());
+    let report_json = report(&check);
+    for (peer, message) in [
+        (node, "Node.js"),
+        (playwright, "playwright-core"),
+        (chromium, "Chromium"),
+    ] {
+        let row = report_json["grunts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["address"] == peer.to_string())
+            .unwrap();
+        assert_eq!(row["status"], "failed");
+        assert!(row["error"].as_str().unwrap().contains(message), "{row}");
+    }
+    // Install the adapter into the running peer's working directory, then
+    // use that same peer for a distributed run after the probe cache expires.
+    let adapter = Command::new("node")
+        .args(["-p", "require.resolve('playwright-core/package.json')"])
+        .output()
+        .unwrap();
+    assert!(adapter.status.success());
+    let package = PathBuf::from(String::from_utf8(adapter.stdout).unwrap().trim());
+    let modules = scratch.0.join("node_modules");
+    std::fs::create_dir(&modules).unwrap();
+    let installed = Command::new("node")
+        .args([
+            "-e",
+            "require('fs').symlinkSync(process.argv[1], process.argv[2], 'junction')",
+            "--",
+        ])
+        .arg(package.parent().unwrap())
+        .arg(modules.join("playwright-core"))
+        .status()
+        .unwrap();
+    assert!(installed.success());
+    thread::sleep(Duration::from_millis(1050));
+    let output = scenario_controller(&scratch, &[ready, playwright])
+        .output_timeout()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let result = report(&output);
+    assert_eq!(result["partial"], false);
+    assert_eq!(result["scenarios"]["completed"], 3);
+    assert_eq!(result["steps"][25]["completed"], 3);
+    assert_eq!(result["scenarios"]["failed"], 0);
+
+    // A failed navigation still contributes an iteration and skips subsequent steps.
+    scenario["steps"][1] =
+        serde_json::json!({"action":"goto", "url": format!("http://{shop_address}/missing")});
+    std::fs::write(scratch.0.join("browser.json"), scenario.to_string()).unwrap();
+    let (failing, _failing) = start_grunt_command(grunt("failed-step.json"));
+    let rejected = inventory_command(&scratch, &[failing], "controller")
+        .args([
+            "--scenario",
+            "journey",
+            "--iterations",
+            "1",
+            "-c",
+            "1",
+            "--rate",
+            "1",
+            "--max-failure-rate",
+            "0",
+        ])
+        .output_timeout()
+        .unwrap();
+    assert!(!rejected.status.success());
+    let result = report(&rejected);
+    assert_eq!(result["partial"], false);
+    assert_eq!(result["scenarios"]["failed"], 1);
+    assert_eq!(result["steps"][1]["failed"], 1);
+    assert_eq!(result["steps"][2]["skipped"], 1);
 }

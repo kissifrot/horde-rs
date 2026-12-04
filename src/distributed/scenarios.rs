@@ -6,6 +6,9 @@ use crate::scenario::{Counts, Scenario, ScenarioOptions, run_scenario_with_cance
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+mod browser;
+use super::transport::ErrorCode;
+
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 pub const MAX_SCENARIO_BYTES: usize = 1024 * 1024;
 pub(super) const MAX_STEPS: usize = 8;
@@ -25,7 +28,7 @@ pub struct ScenarioDescription {
 
 impl ScenarioDescription {
     pub(super) fn valid(&self) -> bool {
-        (1..=MAX_STEPS).contains(&self.steps.len())
+        (1..=browser::MAX_BROWSER_STEPS).contains(&self.steps.len())
             && self.steps.iter().enumerate().all(|(index, name)| {
                 !name.trim().is_empty()
                     && name.len() <= 64
@@ -35,17 +38,27 @@ impl ScenarioDescription {
     }
 }
 
-/// A locally installed scenario with fixed loopback destinations and agent ceilings.
+/// A locally installed HTTP or browser scenario with Grunt execution ceilings.
 #[derive(Clone)]
 pub struct ScenarioProfile {
     pub(super) description: ScenarioDescription,
-    scenario: Scenario,
+    engine: Engine,
     limits: AgentLimits,
     timeout: Duration,
     user_agent: Option<String>,
 }
 
+#[derive(Clone)]
+enum Engine {
+    Http(Scenario),
+    Browser(serde_json::Value),
+}
+
 impl ScenarioProfile {
+    pub(super) fn uses_browser(&self) -> bool {
+        matches!(self.engine, Engine::Browser(_))
+    }
+
     pub fn from_json(
         input: &[u8],
         limits: AgentLimits,
@@ -76,12 +89,12 @@ impl ScenarioProfile {
                 .expect("SHA-256 digest length"),
             steps: scenario.step_names().map(str::to_owned).collect(),
         };
-        if !description.valid() {
+        if description.steps.len() > MAX_STEPS || !description.valid() {
             return Err("distributed scenarios require 1 to 8 steps with printable names of at most 64 bytes".into());
         }
         Ok(Self {
             description,
-            scenario,
+            engine: Engine::Http(scenario),
             limits,
             timeout,
             user_agent,
@@ -102,8 +115,22 @@ impl ScenarioProfile {
         cancel: Cancellation,
     ) -> Result<ScenarioPayload, RunStatus> {
         let iterations = budget.requests.expect("validated scenario budget");
+        let scenario = match self.engine {
+            Engine::Http(scenario) => scenario,
+            Engine::Browser(document) => {
+                let work =
+                    browser::run(document, budget, self.description.steps.len(), self.timeout);
+                return tokio::time::timeout(
+                    self.limits.max_duration,
+                    crate::cancellation::run_until_cancelled(Some(&cancel), work),
+                )
+                .await
+                .map_err(|_| RunStatus::AgentDeadline)?
+                .ok_or(RunStatus::Cancelled)?;
+            }
+        };
         let run = run_scenario_with_cancellation(
-            self.scenario,
+            scenario,
             iterations as usize,
             budget.concurrency as usize,
             self.timeout,
@@ -277,6 +304,31 @@ impl ScenarioAggregate {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn checks_all_variant_destinations_and_keeps_extracted_urls_restricted() {
+        let mut doc = json!({"version":1,"name":"variants","variants":[{"host":"127.0.0.1"},{"host":"[::1]"}],
+            "steps":[{"name":"one","url":"http://{{host}}/"}]});
+        let allowed = |doc: &serde_json::Value| {
+            ScenarioProfile::from_json(
+                doc.to_string().as_bytes(),
+                SCENARIO_LIMITS,
+                Duration::from_secs(1),
+                None,
+            )
+            .is_ok()
+        };
+        assert!(allowed(&doc));
+        doc["variants"][1]["host"] = json!("example.test");
+        assert!(!allowed(&doc));
+        doc["variants"][1]["host"] = json!("127.0.0.2");
+        doc["steps"][0]["extract"] = json!({"path":{"from":"header","name":"Location"}});
+        doc["steps"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"two","url":"http://{{host}}/{{path}}"}));
+        assert!(!allowed(&doc));
+    }
 
     #[test]
     fn scenario_profiles_accept_only_static_loopback_destinations() {

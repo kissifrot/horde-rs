@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Horde browser journey v1",
+  "type": "object",
+  "required": [
+    "version",
+    "steps"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "variants": {
+      "type": "array",
+      "description": "Rows of literal string variables. Each iteration uses one row from a shuffled cycle.",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "minProperties": 1,
+        "propertyNames": { "pattern": "^[A-Za-z0-9_]+$" },
+        "additionalProperties": { "type": "string" }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "url"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "enum": [
+                  "goto",
+                  "wait_url"
+                ]
+              },
+              "url": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "Absolute HTTP(S) URL."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "selector"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "enum": [
+                  "click",
+                  "wait_visible"
+                ]
+              },
+              "selector": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "frame": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "CSS selector for the containing iframe on the page."
+              },
+              "dismiss_with": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "CSS selector of a visible page-level overlay dismissal control to click while waiting for this click."
+              }
+            },
+            "if": {
+              "required": [
+                "dismiss_with"
+              ]
+            },
+            "then": {
+              "properties": {
+                "action": {
+                  "const": "click"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "selector"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "click_if_visible"
+              },
+              "selector": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "frame": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "CSS selector for the containing iframe on the page."
+              },
+              "activation": {
+                "enum": [
+                  "pointer",
+                  "enter"
+                ],
+                "default": "pointer",
+                "description": "Activate a visible control by pointer or with the Enter key."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action",
+              "selector"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "const": "fill"
+              },
+              "selector": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "value": {
+                "type": "string"
+              },
+              "env": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "frame": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "CSS selector for the containing iframe on the page."
+              }
+            },
+            "oneOf": [
+              {
+                "required": [
+                  "value"
+                ]
+              },
+              {
+                "required": [
+                  "env"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

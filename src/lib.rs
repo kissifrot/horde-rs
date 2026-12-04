@@ -1,4 +1,5 @@
 //! Local load generation and reporting, independent of the command-line interface.
+pub mod browser;
 mod cancellation;
 mod counter;
 #[cfg(feature = "distributed-offline")]
@@ -8,6 +9,7 @@ mod pacing;
 mod progress;
 mod redirect;
 pub mod scenario;
+mod variants;
 use bytes::Bytes;
 pub use cancellation::Cancellation;
 use futures_util::StreamExt;
@@ -25,6 +27,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+pub const DEFAULT_USER_AGENT: &str = concat!("Horde/", env!("CARGO_PKG_VERSION"));
 
 /// A self-contained description of a load test.
 #[derive(Clone, Debug)]
@@ -293,7 +297,7 @@ async fn run_impl(
     }
     let connection_counter = Arc::clone(&connections_opened);
     let mut builder = Client::builder()
-        .user_agent(concat!("Horde/", env!("CARGO_PKG_VERSION")))
+        .user_agent(DEFAULT_USER_AGENT)
         .timeout(plan.timeout)
         .redirect(reqwest::redirect::Policy::none())
         .connector_layer(tower::util::MapResponseLayer::new(move |connection| {

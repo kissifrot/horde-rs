@@ -1,6 +1,6 @@
 use super::{
-    BoxError, Controller, Grunt, GruntConnection, IO_TIMEOUT, MAX_RESULT_METADATA, Operation,
-    Outcome, PREFLIGHT_CONCURRENCY, Reply, RunStatus, exchange, plan_budgets, read_frame_limited,
+    BoxError, Controller, Grunt, IO_TIMEOUT, MAX_RESULT_METADATA, Operation, Outcome,
+    PREFLIGHT_CONCURRENCY, Reply, RunStatus, exchange, plan_budgets, read_frame_limited,
 };
 pub use crate::distributed::scenarios::ScenarioMeasurement;
 use crate::distributed::{
@@ -64,10 +64,8 @@ impl Controller {
             .map(|index| {
                 let cancel = &cancel;
                 async move {
-                    let ((epoch, _), description) = self
-                        .describe(&grunts[index], run_id, profile, None, cancel)
-                        .await?;
-                    Ok(ScenarioPreflight { epoch, description })
+                    self.describe(&grunts[index], run_id, profile, None, cancel)
+                        .await
                 }
             })
             .buffered(PREFLIGHT_CONCURRENCY)
@@ -97,7 +95,7 @@ impl Controller {
         let start = Instant::now();
         let by = start + deadline;
         let active = &grunts[..shares.len()];
-        let mut prepared = Vec::with_capacity(active.len());
+        let mut epochs = Vec::with_capacity(active.len());
         let mut description: Option<ScenarioDescription> = None;
         let results = join_all(active.iter().zip(&shares).map(|(grunt, share)| {
             timeout_at(
@@ -107,7 +105,7 @@ impl Controller {
         }))
         .await;
         for (grunt, result) in active.iter().zip(results) {
-            let (connection, found) = result
+            let found = result
                 .map_err(|_| {
                     format!(
                         "Grunt {}: scenario preflight deadline exceeded",
@@ -117,7 +115,7 @@ impl Controller {
                 .map_err(|error| format!("Grunt {}: {error}", grunt.address))?;
             if description
                 .as_ref()
-                .is_some_and(|expected| expected != &found)
+                .is_some_and(|expected| expected != &found.description)
             {
                 return Err(format!(
                     "Grunt {}: scenario {profile:?} has a different revision or step list",
@@ -125,13 +123,13 @@ impl Controller {
                 )
                 .into());
             }
-            description.get_or_insert(found);
-            prepared.push(connection);
+            epochs.push(found.epoch);
+            description.get_or_insert(found.description);
         }
         let description = description.expect("nonempty budget shares");
         let mut aggregate = ScenarioAggregate::new(description.steps.len());
-        let outcomes = join_all(active.iter().zip(&shares).zip(prepared).map(
-            |((grunt, share), connection)| {
+        let outcomes = join_all(active.iter().zip(&shares).zip(epochs).map(
+            |((grunt, share), expected_epoch)| {
                 let cancel = cancel.clone();
                 let submission = Operation::SubmitScenario {
                     profile: profile.to_owned(),
@@ -143,10 +141,16 @@ impl Controller {
                     share.requests.expect("iteration share"),
                 ));
                 async move {
-                    timeout_at(
-                        by,
-                        Self::drive_connected(connection, run_id, submission, expected, cancel),
-                    )
+                    timeout_at(by, async {
+                        // A faster peer can idle out while the others probe Chromium.
+                        // Submit on a fresh session to the same preflighted Grunt instance.
+                        let connection = self.connect_for_submission(grunt, &cancel).await?;
+                        if connection.0 != expected_epoch {
+                            return Ok(Outcome::Rejected(ErrorCode::StaleEpoch));
+                        }
+                        Self::drive_connected(connection, run_id, submission, expected, cancel)
+                            .await
+                    })
                     .await
                     .ok()
                     .and_then(|result| {
@@ -207,7 +211,7 @@ impl Controller {
         profile: &str,
         budget: Option<Budget>,
         cancel: &Cancellation,
-    ) -> Result<(GruntConnection, ScenarioDescription), BoxError> {
+    ) -> Result<ScenarioPreflight, BoxError> {
         let mut signal = cancel.subscribe();
         tokio::select! {
             biased;
@@ -219,7 +223,10 @@ impl Controller {
                     budget,
                 }).await?;
                 match reply {
-                    Reply::ScenarioProfile { description } if description.valid() => Ok(((epoch, stream), description)),
+                    Reply::ScenarioProfile { description } if description.valid() => Ok(ScenarioPreflight { epoch, description }),
+                    Reply::Error { code: ErrorCode::NodeUnavailable } => Err("Node.js 20+ unavailable on Grunt".into()),
+                    Reply::Error { code: ErrorCode::PlaywrightUnavailable } => Err("Playwright (playwright-core) unavailable on Grunt".into()),
+                    Reply::Error { code: ErrorCode::ChromiumUnavailable } => Err("Chromium missing or unable to launch on Grunt".into()),
                     Reply::Error { code: ErrorCode::UnknownProfile } => Err(format!("scenario {profile:?} is not installed").into()),
                     Reply::Error { code: ErrorCode::Rejected } => Err("scenario iteration budget exceeds local limits".into()),
                     _ => Err("invalid scenario profile description".into()),

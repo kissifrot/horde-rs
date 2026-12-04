@@ -169,7 +169,7 @@ mod tests {
             include_bytes!("../tests/fixtures/tls/server-key.der").to_vec(),
         ));
         let config = ServerConfig::builder_with_provider(Arc::new(
-            tokio_rustls::rustls::crypto::ring::default_provider(),
+            tokio_rustls::rustls::crypto::aws_lc_rs::default_provider(),
         ))
         .with_safe_default_protocol_versions()
         .unwrap()

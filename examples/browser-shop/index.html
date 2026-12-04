@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Demo login</title>
+<form><button type="button" id="login-buton">Login</button>
+<fieldset hidden>
+  <label>Username <input name="username" required></label>
+  <label>Password <input name="password" type="password" required></label>
+  <button type="submit">Sign in</button>
+</fieldset></form>
+<p id="account" hidden>Signed in</p>
+<script>
+  const form = document.querySelector('form');
+  document.querySelector('#login-buton').onclick = () => form.querySelector('fieldset').hidden = false;
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (form.elements.username.value === 'login' && form.elements.password.value === 'password') {
+      sessionStorage.setItem('demo-login', 'yes');
+      document.querySelector('#account').hidden = false;
+    }
+  };
+</script></html>

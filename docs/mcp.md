@@ -90,6 +90,49 @@ Ask the assistant to summarize the report and explain any failed steps.
 Provide `login-report.json` through the client, or paste its contents. The
 `summarize_report` tool takes the parsed JSON object as `report`.
 
+## Draft and validate a browser journey
+
+For clicks, form fields and visible UI assertions, ask the assistant to use
+the browser schema and the bundled cart example. For instance:
+
+> Draft a browser journey based on browser-cart.json. Open the demo shop,
+> sign in using environment variables SHOP_LOGIN and SHOP_PASSWORD, add an
+> article and remove the first cart row. Wait for the empty-cart message.
+> Validate the draft with dummy credentials.
+
+The MCP resources are `horde://reference/schemas/browser-v1.schema.json`
+and `horde://reference/examples/browser-cart.json`. Call `validate_scenario`
+with `kind: "browser"`, the complete draft as `scenario_json`, and dummy
+values in `sample_env`. HTTP is the default when `kind` is omitted.
+The assistant drafts the JSON and the server checks it offline. To check
+the selectors and page behavior, save the draft and run
+`horde browser FILE` with the real environment variables set locally.
+See [browser journeys](scenarios.md#browser-journeys) for setup.
+
+## Generate a scenario with rotating products
+
+> Draft a browser scenario for a shop at http://127.0.0.1:8080. Open
+> /products/{slug}, choose the button with data-size equal to the selected
+> size, then click #add-to-cart. Rotate between cardigan in S and pullover
+> in M. Validate the draft with Horde before returning it.
+
+The assistant should generate one top-level `variants` array with two rows,
+`{"slug":"cardigan","size":"S"}` and `{"slug":"pullover","size":"M"}`.
+The URL ends in `/products/{{slug}}` and the selector is
+`button[data-size='{{size}}']`. Each iteration uses the same row for both steps.
+
+For an HTTP draft, ask for a GET to `/products/{{slug}}?size={{size}}`
+and a response assertion containing `{{slug}}`. For either draft, pass the
+whole JSON document as the string `scenario_json` to `validate_scenario`
+with the corresponding `kind`. Put the rows inside that document. Use
+`sample_env` only for dummy values of referenced environment variables.
+The validator reports errors such as a missing column or an unknown reference.
+
+Every Grunt draws each row once per shuffled cycle. With five distinct rows
+and five iterations on each of two Grunts, every row is selected twice in total.
+Simultaneous iterations on different Grunts may select the same row.
+See [complete browser and HTTP examples](scenarios.md#rotate-data-between-iterations).
+
 ## Configure distributed inventories
 
 Use a Horde binary with MCP and distributed support on the controller.
