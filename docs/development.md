@@ -189,3 +189,22 @@ release with the annotation as its release notes. An RC is marked as a prereleas
 also supports manual runs and keeps snapshot outputs as workflow
 artifacts. The build pins the Rust container and musl toolchain versions,
 uses `Cargo.lock` and sets package timestamps from the commit.
+
+## GitHub Pages site
+
+The English and French landing pages share their styles, script and logo in
+`site/`. To preview them from the repository root, run:
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory site
+```
+
+Open `http://127.0.0.1:8000/` or `http://127.0.0.1:8000/fr.html`.
+The GitHub Pages workflow packages `site/` at the public site root and
+includes the Markdown guides from `docs/` at their previous public paths.
+
+When migrating from branch publishing, select **GitHub Actions** in
+**Settings → Pages → Build and deployment → Source**. Push the workflow
+and site changes to `main`, or run **GitHub Pages** manually on `main`
+after changing the setting. The public address stays
+`https://kissifrot.github.io/horde-rs/`.

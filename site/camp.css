@@ -247,3 +247,41 @@
   header { flex-wrap: wrap; gap: .3rem 1rem; padding-block: .6rem; }
   nav { flex-wrap: wrap; }
 }
+
+.journeys {
+  border-top: 1px solid var(--line);
+  padding-block: clamp(36px, 6vw, 72px);
+}
+.journeys h2 {
+  margin: 0 0 .75em;
+  font-size: clamp(2.4rem, 4vw, 4rem);
+}
+.journey-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(24px, 4vw, 50px);
+}
+.journey-grid article {
+  min-width: 0;
+  margin: 0;
+  padding-top: 1rem;
+  border-top: 2px solid var(--ink);
+}
+.journey-grid h3 { font-size: 1.24rem; }
+.journey-grid p { margin: .5em 0 1em; }
+.journey-grid .plain { display: inline-block; margin-top: .8em; }
+.journey-grid .sample, .journey-grid blockquote {
+  background: #e8e8da;
+  border-left: 3px solid #587b68;
+  margin: 0;
+  padding: .6rem .8rem;
+}
+.journey-grid .sample {
+  font-size: .78rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.journey-grid blockquote { font-style: italic; }
+@media (max-width: 760px) {
+  .journey-grid { grid-template-columns: 1fr; }
+}

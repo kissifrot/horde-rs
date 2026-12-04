@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#14252b">
+  <meta name="description" content="Testez vos URL et parcours navigateur avec Horde. Alternez les jeux de données, distribuez Chromium sur les Grunts et rédigez vos scénarios avec MCP.">
+  <title>Horde · Tests de charge HTTP et navigateur</title>
+  <link rel="icon" href="horde-logo.svg">
+  <link rel="stylesheet" href="camp.css">
+  <script defer src="camp.js"></script>
+</head>
+<body>
+<header><a class="brand" href="fr.html"><img src="horde-logo.svg" alt="" width="34" height="34"> Horde</a>
+<nav aria-label="Navigation principale"><a href="#scenarios">Scénarios</a><a href="#installer">Installer</a><a href="https://github.com/kissifrot/horde-rs#usage-guides">Documentation ↗</a><a class="language" rel="alternate" href="./" hreflang="en" lang="en">English</a></nav></header>
+<main>
+<section class="hero" aria-labelledby="titre">
+<div class="intro"><p class="eyebrow">Tests de charge HTTP et navigateur en Rust</p>
+<h1 id="titre">À vos ordres<span>,</span><br>chef <em>!</em></h1>
+<p class="lead">Une URL à éprouver, un parcours de connexion à rejouer ou une troupe de Grunts à coordonner. La Horde répond présente.</p>
+<div class="actions"><a class="button" href="#installer">Installer Horde <span>↓</span></a><a class="plain" href="https://github.com/kissifrot/horde-rs">Dépôt GitHub ↗</a></div>
+</div>
+<figure class="map"><figcaption><span>Carte du camp</span><small>SIMULATION</small></figcaption>
+<div class="field"><div class="contours" aria-hidden="true"></div><div class="route" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><img class="troop" src="horde-logo.svg" alt="Trois petits robots en formation"><div class="endpoint"><b>⌂</b><code>localhost</code></div></div>
+<div class="console"><div><code class="command">$ horde -n 5</code><output aria-live="polite" id="result">Troupe au repos.</output></div><button hidden id="march" type="button">Zug zug ! ▸</button></div></figure>
+</section>
+<section class="journeys" id="scenarios" aria-labelledby="scenario-heading">
+<h2 id="scenario-heading">Tester un parcours complet.</h2>
+<div class="journey-grid">
+<article>
+<h3>Rejouer un parcours navigateur</h3>
+<p>Ouvrez une page, remplissez un formulaire, cliquez sur un bouton et vérifiez l’URL finale dans Chromium sans fenêtre. La démo du panier conserve les cookies tout au long du parcours.</p>
+<div class="snippet"><pre><code>HORDE_PASSWORD=password horde browser examples/browser-cart.json</code></pre><button hidden class="copy" type="button">Copier</button></div>
+<a class="plain" href="https://github.com/kissifrot/horde-rs/blob/main/docs/scenarios.md#browser-journeys">Installer Node.js et Playwright et démarrer la boutique de démo ↗</a>
+</article>
+<article>
+<h3>Alterner les produits et les tailles</h3>
+<p>Associez chaque produit à sa taille dans une ligne du tableau <code>variants</code>. Dans un scénario HTTP ou navigateur, <code>{{slug}}</code> et <code>{{size}}</code> gardent ces valeurs jusqu’à la fin de l’itération.</p>
+<pre class="sample"><code>"variants": [
+  {"slug": "cardigan", "size": "S"},
+  {"slug": "pullover", "size": "M"}
+]</code></pre>
+<a class="plain" href="https://github.com/kissifrot/horde-rs/blob/main/docs/scenarios.md#rotate-data-between-iterations">Comprendre le tirage par Grunt ↗</a>
+</article>
+<article>
+<h3>Répartir le parcours entre les Grunts</h3>
+<p>Installez le même scénario nommé sur chaque Grunt. Le preflight vérifie sa révision et démarre Chromium sur chaque machine. Le rapport indique les Grunts auxquels il manque Node.js, Playwright ou un navigateur opérationnel.</p>
+<div class="snippet"><pre><code>horde preflight --config controller.json --scenario cart
+horde controller --config controller.json --scenario cart --iterations 10 -c 4 --rate 2 --deadline 150</code></pre><button hidden class="copy" type="button">Copier</button></div>
+<a class="plain" href="https://github.com/kissifrot/horde-rs/blob/main/docs/distributed-quickstart.md#run-a-browser-journey-on-grunts">Configurer les Grunts et leurs délais ↗</a>
+</article>
+<article>
+<h3>Rédiger un scénario avec MCP</h3>
+<p>Connectez un assistant à <code>horde mcp</code> avec une version compilée avec la fonctionnalité MCP. Il peut lire les schémas, rédiger des étapes HTTP ou navigateur et appeler <code>validate_scenario</code> hors ligne avec des identifiants fictifs.</p>
+<blockquote>« Rédige un parcours panier pour un gilet en S et un pull en M. Alterne ces deux variantes et valide le JSON. »</blockquote>
+<a class="plain" href="https://github.com/kissifrot/horde-rs/blob/main/docs/mcp.md#generate-a-scenario-with-rotating-products">Connecter un client MCP ↗</a>
+</article>
+</div>
+</section>
+<section class="setup" id="installer"><div><p class="eyebrow">Prise en main</p><h2>Monter le camp.</h2><p>Linux AMD64 et ARM64, ou macOS 15+ sur Apple Silicon.</p><a class="plain" href="https://github.com/kissifrot/horde-rs/releases/latest">Télécharger la stable ↗</a></div>
+<div class="steps">
+<article><h3>Installer la CLI</h3><div class="snippet"><pre><code>/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/kissifrot/horde-rs/main/install.sh)"</code></pre><button hidden class="copy" type="button">Copier</button></div></article>
+<article><h3>Ouvrir un serveur local <small>Terminal 1</small></h3><div class="snippet"><pre><code>python3 -m http.server 8080 --bind 127.0.0.1 --directory "$(mktemp -d)"</code></pre><button hidden class="copy" type="button">Copier</button></div></article>
+<article><h3>Envoyer cinq requêtes <small>Terminal 2</small></h3><div class="snippet"><pre><code>horde -n 5 http://127.0.0.1:8080/</code></pre><button hidden class="copy" type="button">Copier</button></div><p>Le rapport devrait compter cinq réponses HTTP 200. Arrêtez le serveur avec Ctrl+C dans le premier terminal.</p></article>
+</div></section>
+</main><footer><strong>Horde</strong><a href="https://github.com/kissifrot/horde-rs/blob/main/LICENSE">GPL-3.0-only</a></footer>
+</body></html>
