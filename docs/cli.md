@@ -17,7 +17,7 @@ Usage: `horde [OPTIONS] <URL>` or `horde --scenario <FILE> [OPTIONS]`
 | `-t, --timeout <TIMEOUT>` | Timeout per request, in seconds; must be positive. | `30` |
 | `-X, --method <METHOD>` | HTTP method for single-URL tests. | `GET` |
 | `-H, --header <HEADERS>` | HTTP header as `Name: value`; may be repeated; single-URL tests only. | None |
-| `-A, --user-agent <USER_AGENT>` | Set `User-Agent`; overrides `-H` for single-URL tests. Scenario step headers take precedence. | `Horde/<version>` (e.g. `Horde/0.2.0`) |
+| `-A, --user-agent <USER_AGENT>` | Set `User-Agent`; overrides `-H` for single-URL tests. Scenario step headers take precedence. | `Horde/<version>` (e.g. `Horde/0.3.0`) |
 | `--body-file <BODY_FILE>` | Read a request body from a file and reuse it for every request; single-URL tests only. | No body |
 | `--duration <DURATION>` | Stop starting new requests or scenario iterations after this many seconds; must be positive. | No duration limit |
 | `--rate <RATE>` | Target starts per second for logical requests or scenario iterations, from 1 to 1,000,000,000. | Unlimited |

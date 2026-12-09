@@ -14,15 +14,15 @@ To install a specific stable version or RC, pass the tag after `--`. Set
 
 ## Release downloads
 
-For Debian or Ubuntu on AMD64, download `horde-rs_0.2.0_amd64.deb` and
+For Debian or Ubuntu on AMD64, download `horde-rs_0.3.0_amd64.deb` and
 `SHA256SUMS` from the same release. From the download directory, run:
 
 ```sh
-sha256sum --ignore-missing -c SHA256SUMS && sudo apt install ./horde-rs_0.2.0_amd64.deb
+sha256sum --ignore-missing -c SHA256SUMS && sudo apt install ./horde-rs_0.3.0_amd64.deb
 horde --version
 ```
 
-The stable binary prints `horde 0.2.0`. Use the arm64 package on ARM64.
+The stable binary prints `horde 0.3.0`. Use the arm64 package on ARM64.
 
 ### Linux and macOS prereleases
 
