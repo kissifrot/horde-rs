@@ -386,3 +386,36 @@
   .replay-table tbody :is(th, td) { padding: 0; border: 0; overflow-wrap: normal; text-align: left; }
   .replay-table td[data-label]::before { content: attr(data-label); display: block; font-size: .73rem; font-weight: 650; }
 }
+
+.report-reader {
+  grid-column: 1 / -1;
+  min-width: 0;
+  border-top: 2px solid var(--ink);
+  padding-top: 1.4rem;
+}
+.report-reader h3 { font-size: clamp(1.35rem, 3vw, 2rem); }
+.report-reader > p { max-width: 76ch; }
+.report-files, .report-filters, .report-pages {
+  display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: end; margin-top: 1rem;
+}
+.report-reader [hidden] { display: none; }
+.report-reader label { display: grid; gap: .25rem; max-width: 100%; font-size: .88rem; font-weight: 650; }
+.report-reader input, .report-reader select { max-width: 100%; min-width: 0; font: inherit; }
+.report-reader select, .report-reader button {
+  padding: .4rem .65rem; background: var(--paper); color: var(--ink);
+  border: 1px solid #72807b; border-radius: 4px;
+}
+.report-reader .report-status { overflow-wrap: anywhere; font-weight: 650; }
+.report-scroll { overflow-x: auto; margin: 1rem 0; }
+.report-scroll table { border-collapse: collapse; width: 100%; font-size: .86rem; font-variant-numeric: tabular-nums; }
+.report-scroll caption { text-align: left; padding-bottom: .45rem; font-weight: bold; }
+.report-scroll :is(th,td) { padding: .45rem .6rem; text-align: end; border-bottom: 1px solid var(--line); }
+.report-scroll thead { background: var(--ink); color: var(--paper); }
+.report-scroll th { white-space: nowrap; }
+.report-scroll td { overflow-wrap: anywhere; min-width: 4rem; }
+.report-scroll :is(th,td):nth-child(-n+2) { text-align: start; }
+.report-pages { align-items: center; }
+.campaign-intro [data-open-report] { display: block; width: fit-content; }
+.campaign-intro [data-open-report][hidden] { display: none; }
+.report-scroll td:nth-child(2) { min-width: 7rem; }
+.report-scroll td:nth-child(n+5) { white-space: nowrap; }

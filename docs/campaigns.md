@@ -86,6 +86,10 @@ the Grunt's 60-second run deadline for in-flight requests to finish.
 
 ## Compare sites and countries
 
+Open your saved campaign JSON in the [local report viewer](https://kissifrot.github.io/horde-rs/#campaign-report)
+to compare phases, sites, countries and individual steps. The browser reads the
+file in memory and clears it when you remove the report or leave the page.
+
 Follow the campaign in the terminal:
 
 ```sh

@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="camp.css">
   <script defer src="camp.js"></script>
   <script defer src="campaign-replay.js"></script>
+  <script defer src="campaign-report.js"></script>
 </head>
 <body>
 <header><a class="brand" href="./"><img src="horde-logo.svg" alt="" width="34" height="34"> Horde</a>
@@ -43,6 +44,7 @@
 <p>One controller sets the pace for Grunts you deploy yourself. In this example, Paris starts three quarters of the basket journeys and Montréal starts the rest.</p>
 <div class="snippet"><pre><code>horde campaign --config controller.json --plan campaign.json --format text</code></pre><button hidden class="copy" type="button">Copy</button></div>
 <a class="plain" href="https://github.com/kissifrot/horde-rs/blob/v0.3.0/docs/campaigns.md#run-a-named-customer-journey">Set up the Grunts and campaign plan ↗</a>
+<a class="plain" data-open-report hidden href="#campaign-report">Open my JSON report ↓</a>
 </div>
 <div class="campaign-plan">
 <table><caption>Basket journey starts per second</caption>
@@ -72,6 +74,30 @@
 <tbody></tbody></table>
 <p class="replay-note">Paris has two Grunts (DC1 and DC2). Country means are weighted by the number of step executions. Changes are relative to the first phase.</p>
 <p class="sr-only" role="status" data-announcement></p>
+</section>
+<section id="campaign-report" class="report-reader" hidden aria-labelledby="reader-heading">
+<h3 id="reader-heading">Explore your campaign report</h3>
+<p>Open the JSON produced by the command below. Your file is read only in this tab and discarded when you clear it or leave the page.</p>
+<div class="snippet"><pre><code>horde campaign --config controller.json --plan campaign.json --format json &gt; report.json</code></pre><button hidden class="copy" type="button">Copy</button></div>
+<div class="report-files">
+<label>Local JSON file <input type="file" accept=".json,application/json"></label>
+<button type="button" data-clear hidden>Clear report</button></div>
+<p class="report-status" role="status"></p>
+<div data-results hidden>
+<div class="report-filters">
+<label>Phase <select data-phase></select></label>
+<label>Compare by <select data-level>
+<option value="sites">Site</option><option value="countries">Country</option><option value="regions">Grunt</option>
+</select></label>
+<label>Measurement <select data-step></select></label>
+</div>
+<div class="report-scroll" tabindex="0" role="region" aria-label="Campaign measurements">
+<table><caption></caption><thead></thead><tbody></tbody></table>
+</div>
+<p data-empty hidden></p>
+<div class="report-pages" hidden><button type="button" data-prev>Previous</button>
+<span data-page aria-live="polite"></span><button type="button" data-next>Next</button></div>
+</div>
 </section>
 </section>
 <section class="journeys" id="scenarios" aria-labelledby="scenario-heading">
