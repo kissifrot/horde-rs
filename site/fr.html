@@ -21,6 +21,7 @@
   <link rel="icon" href="horde-logo.svg">
   <link rel="stylesheet" href="camp.css">
   <script defer src="camp.js"></script>
+  <script defer src="campaign-replay.js"></script>
 </head>
 <body>
 <header><a class="brand" href="fr.html"><img src="horde-logo.svg" alt="" width="34" height="34"> Horde</a>
@@ -51,6 +52,27 @@
 <tfoot><tr><th scope="row">Total</th><td>4</td><td>8</td></tr></tfoot></table>
 <p>Le suivi en direct signale les étapes en échec et la plus forte hausse de latence moyenne depuis le premier palier. Chaque palier se termine par le p95 par site et par pays.</p>
 </div>
+<section class="replay" id="campaign-replay" hidden aria-labelledby="replay-heading">
+<div class="replay-heading"><div><p class="eyebrow">Campagne simulée</p>
+<h3 id="replay-heading">Le parcours panier sous charge</h3></div>
+<button type="button" class="replay-play">Lire</button></div>
+<div class="replay-clock">
+<div class="replay-phases" role="group" aria-label="Aller au palier">
+<button type="button" data-window="0">Référence · 4/s</button>
+<button type="button" data-window="2">Pic · 8/s</button></div>
+<label for="replay-window">Intervalle <strong id="window-label">0–5 s</strong></label>
+<input id="replay-window" type="range" min="0" max="5" step="1" value="0">
+</div>
+<fieldset class="replay-group"><legend>Comparer par</legend>
+<label><input type="radio" name="replay-group" value="site" checked> Site</label>
+<label><input type="radio" name="replay-group" value="country"> Pays</label></fieldset>
+<table class="replay-table"><caption>Étapes observées sur cinq secondes simulées</caption>
+<thead><tr><th scope="col" data-location>Site</th><th scope="col">Étape</th>
+<th scope="col">Latence moyenne</th><th scope="col">Échecs / atteintes</th></tr></thead>
+<tbody></tbody></table>
+<p class="replay-note">Paris compte deux Grunts (DC1 et DC2). Les moyennes par pays sont pondérées par le nombre d’exécutions de l’étape. Les écarts sont calculés par rapport au premier palier.</p>
+<p class="sr-only" role="status" data-announcement></p>
+</section>
 </section>
 <section class="journeys" id="scenarios" aria-labelledby="scenario-heading">
 <h2 id="scenario-heading">Tester un parcours complet.</h2>

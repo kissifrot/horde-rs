@@ -21,6 +21,7 @@
   <link rel="icon" href="horde-logo.svg">
   <link rel="stylesheet" href="camp.css">
   <script defer src="camp.js"></script>
+  <script defer src="campaign-replay.js"></script>
 </head>
 <body>
 <header><a class="brand" href="./"><img src="horde-logo.svg" alt="" width="34" height="34"> Horde</a>
@@ -51,6 +52,27 @@
 <tfoot><tr><th scope="row">Total</th><td>4</td><td>8</td></tr></tfoot></table>
 <p>The live view flags failing steps and the largest increase in mean latency from the first phase. Each phase ends with p95 timings by site and country.</p>
 </div>
+<section class="replay" id="campaign-replay" hidden aria-labelledby="replay-heading">
+<div class="replay-heading"><div><p class="eyebrow">Simulated campaign</p>
+<h3 id="replay-heading">Basket journey under load</h3></div>
+<button type="button" class="replay-play">Play</button></div>
+<div class="replay-clock">
+<div class="replay-phases" role="group" aria-label="Jump to phase">
+<button type="button" data-window="0">Baseline · 4/s</button>
+<button type="button" data-window="2">Peak · 8/s</button></div>
+<label for="replay-window">Time window <strong id="window-label">0–5 s</strong></label>
+<input id="replay-window" type="range" min="0" max="5" step="1" value="0">
+</div>
+<fieldset class="replay-group"><legend>Compare by</legend>
+<label><input type="radio" name="replay-group" value="site" checked> Site</label>
+<label><input type="radio" name="replay-group" value="country"> Country</label></fieldset>
+<table class="replay-table"><caption>Step observations over five simulated seconds</caption>
+<thead><tr><th scope="col" data-location>Site</th><th scope="col">Step</th>
+<th scope="col">Mean latency</th><th scope="col">Failures / reached</th></tr></thead>
+<tbody></tbody></table>
+<p class="replay-note">Paris has two Grunts (DC1 and DC2). Country means are weighted by the number of step executions. Changes are relative to the first phase.</p>
+<p class="sr-only" role="status" data-announcement></p>
+</section>
 </section>
 <section class="journeys" id="scenarios" aria-labelledby="scenario-heading">
 <h2 id="scenario-heading">Test a whole journey.</h2>
