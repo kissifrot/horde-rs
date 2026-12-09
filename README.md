@@ -37,6 +37,41 @@ Look for `Completed requests: 5`, `Failed requests: 0` and `200: 5` under
 HTTP status codes. Press Ctrl+C in terminal 1 to stop the server. Only send
 load to services you are authorized to test.
 
+## Which mode should I choose?
+
+| Mode | Where traffic starts | What it can reach | What you measure |
+| --- | --- | --- | --- |
+| Standalone HTTP | The machine running `horde` | An HTTP(S) URL reachable from that machine | Request latency for a single URL, or iteration and step timings for a scenario |
+| Distributed HTTP | Each Grunt you deploy | A literal loopback IP on that Grunt | Merged request or scenario timings across agents |
+| Browser journey | Chromium on the local machine or on each participating Grunt | Sites reachable by that browser | Action timings and total journey duration, including browser startup and shutdown |
+
+### Compare the same API from Paris and Montréal
+
+Use two machines you provide, one with internet egress in Paris (France) and
+one in Montréal (Canada). Install the same Horde version on both. In a terminal
+on each machine, set `region=paris` or `region=montreal` respectively, then run
+the following in the same time window. Replace the example URL on both machines
+with the same API endpoint you are authorized to test.
+
+```sh
+url='https://api.example.test/catalog'
+horde -n 100 -c 4 --rate 5 --json "$url" > "${region:?set region to paris or montreal}.json"
+```
+
+Each machine sends 100 requests at a target of 5 starts per second. Together
+they target 10 starts per second while both runs are active. Copy `paris.json`
+and `montreal.json` into one directory and compare them with `jq`:
+
+```sh
+jq -r '([input_filename, .completed, .failed, .requests_per_second, .latency_ms.p95] | @tsv)' paris.json montreal.json
+```
+
+Each row gives the filename, completed requests, failures, achieved requests
+per second and p95 latency in milliseconds. Check that both runs completed
+100 requests and compare failures and achieved rates first. At comparable
+load, a higher p95 in Montréal means the slow end of the response times was
+higher from that host during the test. Failed requests also contribute to p95.
+
 ## Usage guides
 
 | If you want to | Read |
