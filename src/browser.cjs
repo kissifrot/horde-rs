@@ -3,6 +3,7 @@ const fs = require('node:fs');
 
 async function main() {
   const measure = process.argv[1] === 'measure';
+  const liveSteps = measure && process.argv[2] === 'live-steps';
   let chromium;
   try {
     ({ chromium } = require('playwright-core'));
@@ -70,7 +71,11 @@ async function main() {
           error.name === 'TimeoutError' ? 'timed out after 30s' : 'browser action failed';
         throw new Error(`step ${index + 1} (${step.action}): ${reason}`);
       } finally {
-        if (measure) durations.push(Math.round((performance.now() - start) * 1000));
+        if (measure) {
+          const micros = Math.round((performance.now() - start) * 1000);
+          durations.push(micros);
+          if (liveSteps) console.log(JSON.stringify([index, micros, failed]));
+        }
       }
     }
     if (measure) {

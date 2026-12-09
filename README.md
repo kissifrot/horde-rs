@@ -43,7 +43,10 @@ load to services you are authorized to test.
 | --- | --- | --- | --- |
 | Standalone HTTP | The machine running `horde` | An HTTP(S) URL reachable from that machine | Request latency for a single URL, or iteration and step timings for a scenario |
 | Distributed HTTP | Each Grunt you deploy | A literal loopback IP on that Grunt | Merged request or scenario timings across agents |
+| [Distributed campaign](docs/campaigns.md) | Grunts at the sites you select | An authorized HTTPS endpoint or a locally installed HTTP/browser scenario | Achieved throughput, failures and p95 by Grunt, with country and optional site labels, for each phase of a traffic spike |
 | Browser journey | Chromium on the local machine or on each participating Grunt | Sites reachable by that browser | Action timings and total journey duration, including browser startup and shutdown |
+
+For a single-controller deployment, see [Deploy two Grunts and verify their traffic at the API](docs/regional-deployment.md).
 
 ### Compare the same API from Paris and Montréal
 
@@ -116,8 +119,8 @@ input and output with `horde mcp`. Try asking it to draft and validate a
 scenario for the local login form or explain a JSON report.
 
 With distributed support enabled, the client can manage named Grunt
-inventories, check their authenticated control connections and preview a test
-budget. Start the workload from the CLI.
+inventories, check their authenticated control connections, preview test budgets and
+prepare weighted campaign plans. It can summarize campaign results by site and country. Start the workload from the CLI.
 
 ## Run a distributed test
 

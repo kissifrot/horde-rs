@@ -84,7 +84,7 @@ pub async fn run_local(
 ) -> Result<LocalOutcome, Box<dyn std::error::Error + Send + Sync>> {
     preflight(budget, limits, plan.timeout)?;
     let _reservation = policy.reserve(&plan, budget, limits)?;
-    run_reserved(plan, budget, limits, policy, cancel).await
+    run_reserved(plan, budget, limits, policy, cancel, None).await
 }
 
 async fn run_reserved(
@@ -93,6 +93,7 @@ async fn run_reserved(
     limits: AgentLimits,
     policy: &GruntPolicy,
     cancel: Cancellation,
+    progress: Option<&crate::RunProgress>,
 ) -> Result<LocalOutcome, Box<dyn std::error::Error + Send + Sync>> {
     plan.requests = match budget.requests {
         Some(n) => usize::try_from(n)?,
@@ -112,7 +113,7 @@ async fn run_reserved(
             policy: policy.clone(),
         }),
         None,
-        None,
+        progress,
     )
     .await?
     {

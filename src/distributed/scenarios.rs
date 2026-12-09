@@ -2,7 +2,7 @@ use super::{
     AgentLimits, Budget, Cancellation, DecodeLimits, DistributedHistogram, decode_histogram,
     encode_histogram, histogram::max_bytes_for_samples, transport::RunStatus,
 };
-use crate::scenario::{Counts, Scenario, ScenarioOptions, run_scenario_with_cancellation};
+use crate::scenario::{Counts, Scenario, ScenarioOptions, run_scenario_with_progress};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -102,7 +102,7 @@ impl ScenarioProfile {
     }
 
     pub(super) fn validate_budget(&self, budget: Budget) -> Result<(), BoxError> {
-        if budget.requests.is_none() || budget.duration.is_some() {
+        if budget.requests.is_none() {
             return Err("distributed scenarios require an iteration count".into());
         }
         super::preflight(budget, self.limits, self.timeout)?;
@@ -113,13 +113,19 @@ impl ScenarioProfile {
         self,
         budget: Budget,
         cancel: Cancellation,
+        progress: Option<&crate::RunProgress>,
     ) -> Result<ScenarioPayload, RunStatus> {
         let iterations = budget.requests.expect("validated scenario budget");
         let scenario = match self.engine {
             Engine::Http(scenario) => scenario,
             Engine::Browser(document) => {
-                let work =
-                    browser::run(document, budget, self.description.steps.len(), self.timeout);
+                let work = browser::run(
+                    document,
+                    budget,
+                    self.description.steps.len(),
+                    self.timeout,
+                    progress,
+                );
                 return tokio::time::timeout(
                     self.limits.max_duration,
                     crate::cancellation::run_until_cancelled(Some(&cancel), work),
@@ -129,18 +135,20 @@ impl ScenarioProfile {
                 .ok_or(RunStatus::Cancelled)?;
             }
         };
-        let run = run_scenario_with_cancellation(
+        let run = run_scenario_with_progress(
             scenario,
             iterations as usize,
             budget.concurrency as usize,
             self.timeout,
             ScenarioOptions {
+                duration: budget.duration,
                 bounded_latency: true,
                 rate: Some(budget.rate_per_second as u32),
                 user_agent: self.user_agent,
                 ..ScenarioOptions::default()
             },
             cancel.clone(),
+            progress,
         );
         tokio::pin!(run);
         let outcome = tokio::select! {
@@ -162,7 +170,7 @@ impl ScenarioProfile {
             .iter()
             .map(|counts| Observation::from(*counts))
             .collect::<Vec<_>>();
-        if !valid_counts(&metadata, self.description.steps.len(), iterations) {
+        if !valid_counts(&metadata, self.description.steps.len(), budget) {
             return Err(RunStatus::Failed);
         }
         let histograms = counts
@@ -202,11 +210,19 @@ impl From<&Counts> for Observation {
     }
 }
 
-fn valid_counts(metadata: &[Observation], steps: usize, iterations: u64) -> bool {
+fn valid_counts(metadata: &[Observation], steps: usize, budget: Budget) -> bool {
     let Some((total, steps_metadata)) = metadata.split_first() else {
         return false;
     };
-    if total.completed != iterations || total.failed > iterations || steps_metadata.len() != steps {
+    let Some(limit) = budget.requests else {
+        return false;
+    };
+    let iterations = total.completed;
+    if iterations > limit
+        || (budget.duration.is_none() && iterations != limit)
+        || total.failed > iterations
+        || steps_metadata.len() != steps
+    {
         return false;
     }
     let mut remaining = iterations;
@@ -259,8 +275,8 @@ impl ScenarioAggregate {
         }
     }
 
-    pub fn merge(&mut self, payload: ScenarioPayload, iterations: u64) -> Result<(), BoxError> {
-        if !valid_counts(&payload.metadata, self.steps.len(), iterations)
+    pub fn merge(&mut self, payload: ScenarioPayload, budget: Budget) -> Result<(), BoxError> {
+        if !valid_counts(&payload.metadata, self.steps.len(), budget)
             || payload.histograms.len() != payload.metadata.len()
         {
             return Err("inconsistent Grunt scenario results".into());

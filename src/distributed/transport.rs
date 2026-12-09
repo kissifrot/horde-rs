@@ -36,6 +36,15 @@ pub const MAX_RETAINED_RESULT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PROFILE_NAME: usize = 64;
 pub const ALPN: &[u8] = b"horde-grunt/1";
 
+pub(super) const STEP_ALPN: &[u8] = b"horde-grunt/1+steps";
+pub(super) const LIVE_ALPN: &[u8] = b"horde-grunt/1+progress";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestCounts {
+    pub completed: u64,
+    pub failed: u64,
+}
+
 type Id = [u8; 16];
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -70,6 +79,7 @@ pub enum Operation {
     },
     Collect,
     Inspect,
+    InspectSteps,
     Cancel,
 }
 
@@ -89,12 +99,30 @@ pub enum RunStatus {
 #[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
-    Hello { version: u16, epoch: Id },
-    State { status: RunStatus },
-    Result { histogram_bytes: usize },
-    ScenarioProfile { description: ScenarioDescription },
-    ScenarioResult { histogram_bytes: Vec<usize> },
-    Error { code: ErrorCode },
+    Hello {
+        version: u16,
+        epoch: Id,
+    },
+    State {
+        status: RunStatus,
+    },
+    Progress {
+        counts: RequestCounts,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        steps: Option<Vec<crate::StepCounts>>,
+    },
+    Result {
+        histogram_bytes: usize,
+    },
+    ScenarioProfile {
+        description: ScenarioDescription,
+    },
+    ScenarioResult {
+        histogram_bytes: Vec<usize>,
+    },
+    Error {
+        code: ErrorCode,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -164,6 +192,7 @@ struct State {
 }
 
 struct Run {
+    progress: Option<Arc<crate::RunProgress>>,
     profile: String,
     budget: Budget,
     scenario_revision: Option<[u8; 32]>,
@@ -329,7 +358,7 @@ impl Endpoint {
                 .any(|name| !valid_profile_name(name))
             || profiles.requests.iter().any(|(name, profile)| {
                 !valid_profile_name(name)
-                    || !profile
+                    || !(profile
                         .plan
                         .url
                         .host_str()
@@ -339,6 +368,10 @@ impl Endpoint {
                                 .ok()
                         })
                         .is_some_and(|ip| ip.to_canonical().is_loopback())
+                        || (name == &campaign_profile_name(&profile.plan.url)
+                            && controllers.len() == 1
+                            && profile.policy.campaign_controller(&profile.plan.url)
+                                == Some(controllers[0].as_ref())))
                     || profile.plan.follow_redirects
             })
             || !(1..=Semaphore::MAX_PERMITS).contains(&config.max_sessions)
@@ -362,7 +395,7 @@ impl Endpoint {
             .with_safe_default_protocol_versions()?
             .with_client_cert_verifier(verifier)
             .with_single_cert(server_chain, server_key)?;
-        tls.alpn_protocols = vec![ALPN.to_vec()];
+        tls.alpn_protocols = vec![STEP_ALPN.to_vec(), LIVE_ALPN.to_vec(), ALPN.to_vec()];
         // Do not resume sessions so every connection presents its client certificate.
         tls.session_storage = Arc::new(tokio_rustls::rustls::server::NoServerSessionStorage {});
         tls.send_tls13_tickets = 0;
@@ -417,7 +450,9 @@ impl Endpoint {
             .map_err(|_| "Grunt session capacity reached")?;
         let mut stream = timeout(self.config.handshake_timeout, self.tls.accept(stream)).await??;
         let tls = stream.get_ref().1;
-        if tls.alpn_protocol() != Some(ALPN) {
+        let live_steps = tls.alpn_protocol() == Some(STEP_ALPN);
+        let live = live_steps || tls.alpn_protocol() == Some(LIVE_ALPN);
+        if !live && tls.alpn_protocol() != Some(ALPN) {
             return Err("invalid Grunt application protocol".into());
         }
         let leaf = tls
@@ -473,12 +508,30 @@ impl Endpoint {
                     continue;
                 }
             }
-            let reply = self.handle(controller, session.id, request).await;
-            timeout(self.config.frame_timeout, write_frame(&mut stream, &reply)).await??;
+            let reply = self
+                .handle(controller, session.id, request, live, live_steps)
+                .await;
+            let frame_limit = if matches!(reply, Reply::Progress { steps: Some(_), .. }) {
+                MAX_RESULT_METADATA
+            } else {
+                MAX_FRAME
+            };
+            timeout(
+                self.config.frame_timeout,
+                write_frame_limited(&mut stream, &reply, frame_limit),
+            )
+            .await??;
         }
     }
 
-    async fn handle(self: &Arc<Self>, controller: usize, session: u64, request: Request) -> Reply {
+    async fn handle(
+        self: &Arc<Self>,
+        controller: usize,
+        session: u64,
+        request: Request,
+        live: bool,
+        live_steps: bool,
+    ) -> Reply {
         let error = |code| Reply::Error { code };
         if request.version != VERSION {
             return error(ErrorCode::UnsupportedVersion);
@@ -532,11 +585,32 @@ impl Endpoint {
             {
                 return error(ErrorCode::ConflictingSubmission);
             }
+            if live
+                && (matches!(request.operation, Operation::Inspect)
+                    || live_steps && matches!(request.operation, Operation::InspectSteps))
+                && run.status == RunStatus::Running
+                && let Some(snapshot) = run
+                    .progress
+                    .as_ref()
+                    .and_then(|progress| progress.snapshot())
+            {
+                run.attach(session);
+                return Reply::Progress {
+                    steps: matches!(request.operation, Operation::InspectSteps)
+                        .then(|| run.progress.as_ref()?.steps.as_ref().map(|s| s.snapshot()))
+                        .flatten(),
+                    counts: RequestCounts {
+                        completed: snapshot.completed as u64,
+                        failed: snapshot.failed as u64,
+                    },
+                };
+            }
             match request.operation {
                 Operation::Cancel => run.cancel(),
                 Operation::Submit { .. }
                 | Operation::SubmitBudget { .. }
                 | Operation::SubmitScenario { .. }
+                | Operation::InspectSteps
                 | Operation::Inspect => run.attach(session),
                 Operation::Collect | Operation::DescribeScenario { .. } => {}
             }
@@ -606,9 +680,19 @@ impl Endpoint {
         let (single_url, reservation) = single_url.unzip();
         let cancel = Cancellation::new();
         let (disconnected, changes) = watch::channel(None);
+        let progress = live.then(|| {
+            let mut progress = crate::RunProgress::default();
+            if live_steps && let Some(scenario) = &scenario {
+                progress.steps = Some(Arc::new(crate::progress::StepProgress::new(
+                    scenario.description.steps.len(),
+                )));
+            }
+            Arc::new(progress)
+        });
         state.runs.insert(
             key,
             Run {
+                progress: progress.clone(),
                 profile: profile.clone(),
                 budget,
                 scenario_revision: revision,
@@ -626,12 +710,12 @@ impl Endpoint {
                 let run = async {
                     if let Some(job) = scenario {
                         return job
-                            .run(budget, cancel)
+                            .run(budget, cancel, progress.as_deref())
                             .await
                             .map(|payload| StoredResult::Scenario(Arc::new(payload)));
                     }
                     let (plan, limits, policy) = single_url.expect("request profile");
-                    run_requests(plan, budget, limits, &policy, cancel).await
+                    run_requests(plan, budget, limits, &policy, cancel, progress.as_deref()).await
                 };
                 let watchdog = endpoint.watch_disconnect(key, changes);
                 tokio::pin!(run, watchdog);
@@ -665,6 +749,7 @@ impl Endpoint {
             let run = state.runs.get_mut(&key).unwrap();
             run.status = status;
             run.result = result;
+            run.progress = None;
             run.session = None;
             drop(reservation);
         });
@@ -699,8 +784,9 @@ async fn run_requests(
     limits: AgentLimits,
     policy: &GruntPolicy,
     cancel: Cancellation,
+    progress: Option<&crate::RunProgress>,
 ) -> Result<StoredResult, RunStatus> {
-    match run_reserved(plan, budget, limits, policy, cancel).await {
+    match run_reserved(plan, budget, limits, policy, cancel, progress).await {
         Ok(LocalOutcome::Complete {
             report,
             reason,
@@ -742,6 +828,19 @@ fn fits_profile(budget: Budget, ceiling: Budget) -> bool {
         && ceiling
             .duration
             .is_none_or(|b| budget.duration.is_some_and(|a| a <= b))
+}
+
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Wire identifier for a fixed locally installed campaign target.
+pub fn campaign_profile_name(url: &reqwest::Url) -> String {
+    sha256_hex(url.as_str().as_bytes())
 }
 
 /// Validate the identifier used to select a locally configured Grunt profile.

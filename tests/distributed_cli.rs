@@ -161,14 +161,26 @@ fn start_target(
     allowed_requests: usize,
     slow_failures: usize,
 ) -> (SocketAddr, thread::JoinHandle<()>) {
+    start_observed_target(allowed_requests, slow_failures, |_| false)
+}
+
+fn start_observed_target(
+    allowed_requests: usize,
+    slow_failures: usize,
+    on_request: impl Fn(usize) -> bool + Send + 'static,
+) -> (SocketAddr, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let thread = thread::spawn(move || {
         for request in 0..allowed_requests {
             let (mut stream, _) = common::accept(&listener);
             read_headers(&mut stream);
-            let response = if request >= allowed_requests - slow_failures {
+            let fail = on_request(request);
+            let slow = request >= allowed_requests - slow_failures;
+            if slow {
                 thread::sleep(Duration::from_millis(300));
+            }
+            let response = if slow || fail {
                 b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno".as_slice()
             } else {
                 b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx".as_slice()
@@ -253,6 +265,39 @@ fn scenario_controller(directory: &Scratch, grunts: &[SocketAddr]) -> Command {
     command
 }
 
+fn named_campaign(
+    scratch: &Scratch,
+    peers: [SocketAddr; 2],
+    phases: Value,
+    format: &str,
+) -> Output {
+    use serde_json::json;
+    let _ = inventory_command(scratch, &peers, "preflight");
+    let config = scratch.0.join("campaign-controller.json");
+    std::fs::write(&config, json!({"inventory":"inventory.json","tls":{
+        "ca":[fixture("ca.der")],"cert":fixture("controller.der"),"key":fixture("controller-key.der")
+    }}).to_string()).unwrap();
+    let plan = scratch.0.join("campaign-plan.json");
+    std::fs::write(
+        &plan,
+        json!({"scenario":"journey","regions":[
+        {"country":"FR","site":"Paris","grunt":peers[0],"percent":75,"concurrency":1},
+        {"country":"CA","site":"Montréal","grunt":peers[1],"percent":25,"concurrency":1}
+    ],"phases":phases})
+        .to_string(),
+    )
+    .unwrap();
+    Command::new(env!("CARGO_BIN_EXE_horde"))
+        .arg("campaign")
+        .arg("--config")
+        .arg(config)
+        .arg("--plan")
+        .arg(plan)
+        .args(["--format", format])
+        .output_timeout()
+        .unwrap()
+}
+
 #[test]
 fn distributed_scenario_splits_iterations_and_merges_steps() {
     let scratch = Scratch::new("distributed-scenario");
@@ -306,6 +351,134 @@ fn distributed_scenario_splits_iterations_and_merges_steps() {
 }
 
 #[test]
+fn named_campaign_counts_whole_http_journeys_and_drains_slow_iterations() {
+    // Each Grunt has time to start one journey that reaches two steps. The first
+    // step waits longer than the phase; it must still finish the second.
+    let scratch = Scratch::new("campaign-http-scenario");
+    let (target, server) = start_target(8, 1);
+    let url = format!("http://{target}/");
+    std::fs::write(
+        scratch.0.join("journey.json"),
+        serde_json::json!({
+            "version":1,"name":"journey","steps":[{"name":"first","url":url,"wait_ms":1200},
+            {"name":"second","url":url,"expect":{"status":[201]}},{"name":"third","url":url}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (first, _first) =
+        start_grunt_command(scenario_grunt(&scratch, "first.json", "journey.json"));
+    let (second, _second) =
+        start_grunt_command(scenario_grunt(&scratch, "second.json", "journey.json"));
+    let output = named_campaign(
+        &scratch,
+        [first, second],
+        serde_json::json!([{"name":"peak","rate":8,"seconds":1}]),
+        "json",
+    );
+    let result = report(&output);
+    assert!(output.status.success(), "{result}");
+    for row in result["phases"][0]["countries"].as_array().unwrap() {
+        assert_eq!(row["completed"], 1);
+        assert_eq!(row["failed"], 1);
+        assert_eq!(row["failure_rate_percent"], 100.0);
+        assert!(row["p95_ms"].as_f64().unwrap() >= 1100.0);
+    }
+    for level in ["regions", "sites", "countries"] {
+        for row in result["phases"][0][level].as_array().unwrap() {
+            let steps = row["steps"].as_array().unwrap();
+            assert_eq!(steps.len(), 3);
+            for (step, (name, reached, failed, skipped)) in
+                steps
+                    .iter()
+                    .zip([("first", 1, 0, 0), ("second", 1, 1, 0), ("third", 0, 0, 1)])
+            {
+                assert_eq!(step["name"], name);
+                assert_eq!(step["completed"], reached);
+                assert_eq!(step["failed"], failed);
+                assert_eq!(step["skipped"], skipped);
+                assert_eq!(step["p95_ms"].is_number(), reached != 0);
+            }
+            assert_eq!(steps[1]["failure_rate_percent"], 100.0);
+            assert!(steps[2]["failure_rate_percent"].is_null());
+        }
+    }
+    // Combine the same two Grunts under a single site and country. The last
+    // backend response takes 300 ms, so the two-sample p95 includes that delay.
+    let plan_path = scratch.0.join("campaign-plan.json");
+    let mut plan: Value = serde_json::from_slice(&std::fs::read(&plan_path).unwrap()).unwrap();
+    plan["regions"][1]["site"] = "Paris".into();
+    plan["regions"][1]["country"] = "FR".into();
+    std::fs::write(&plan_path, plan.to_string()).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_horde"))
+        .args(["campaign", "--config"])
+        .arg(scratch.0.join("campaign-controller.json"))
+        .arg("--plan")
+        .arg(plan_path)
+        .args(["--format", "text"])
+        .output_timeout()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("Steps | Country FR") && text.contains("Steps | Site FR / Paris"));
+    let slow: Vec<_> = text
+        .lines()
+        .filter(|line| line.ends_with("  second"))
+        .collect();
+    assert_eq!(slow.len(), 2);
+    for line in slow {
+        let cells: Vec<_> = line.split_whitespace().collect();
+        assert_eq!(&cells[..4], ["2", "2", "0", "100.00"]);
+        assert!(cells[4].parse::<f64>().unwrap() >= 290.0);
+    }
+    server.join().unwrap();
+}
+
+#[test]
+fn campaign_streams_step_latency_before_journey_completion_and_highlights_failure() {
+    let scratch = Scratch::new("campaign-live-steps");
+    let (target, server) = start_target(8, 0);
+    let url = format!("http://{target}/");
+    std::fs::write(
+        scratch.0.join("journey.json"),
+        serde_json::json!({
+            "version":1,"name":"journey","steps":[{"name":"open","url":url},
+            {"name":"confirm","url":url,"wait_ms":2400,"expect":{"status":[201]}}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (first, _first) =
+        start_grunt_command(scenario_grunt(&scratch, "first.json", "journey.json"));
+    let (second, _second) =
+        start_grunt_command(scenario_grunt(&scratch, "second.json", "journey.json"));
+    let output = named_campaign(
+        &scratch,
+        [first, second],
+        serde_json::json!([{"name":"event","rate":4,"seconds":4}]),
+        "text",
+    );
+    assert!(output.status.success());
+    let live = String::from_utf8(output.stderr).unwrap();
+    let first_tick = live.split("Live event").nth(1).unwrap();
+    assert!(
+        first_tick.contains("SLOWEST | Site FR / Paris (1/1) | open"),
+        "{live}"
+    );
+    assert!(
+        first_tick.contains("SLOWEST | Country CA (1/1) | open"),
+        "{live}"
+    );
+    assert!(!first_tick.contains(" | confirm | "));
+    assert!(
+        live.contains("FAIL | Site FR / Paris (1/1) | confirm"),
+        "{live}"
+    );
+    assert!(live.contains("FAIL | Country CA (1/1) | confirm"), "{live}");
+    server.join().unwrap();
+}
+
+#[test]
 fn distributed_scenario_rejects_mixed_revisions_before_http() {
     let scratch = Scratch::new("distributed-scenario-mismatch");
     let target = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -331,6 +504,20 @@ fn distributed_scenario_rejects_mixed_revisions_before_http() {
     assert_ne!(
         check["grunts"][0]["scenario_revision"],
         check["grunts"][1]["scenario_revision"]
+    );
+    let campaign = named_campaign(
+        &scratch,
+        [first, second],
+        serde_json::json!([{"name":"smoke","rate":4,"seconds":1}]),
+        "json",
+    );
+    assert!(!campaign.status.success());
+    assert_eq!(report(&campaign)["partial"], true);
+    assert!(
+        report(&campaign)["phases"][0]["regions"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("different scenario revision")
     );
     let missing = inventory_command(&scratch, &[first], "preflight")
         .args(["--scenario", "unknown"])
@@ -1068,6 +1255,84 @@ fn distributed_browser_preflight_and_execution() {
     assert_eq!(result["steps"][25]["completed"], 3);
     assert_eq!(result["scenarios"]["failed"], 0);
 
+    let public_journey = include_str!("../examples/shop-basket.json")
+        .replace("127.0.0.1:8080", &shop_address.to_string());
+    let mut public_journey: Value = serde_json::from_str(&public_journey).unwrap();
+    // A three-second optional control at the end keeps the browser journey
+    // running while its earlier steps are visible in the first progress ticks.
+    public_journey["steps"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "action":"click_if_visible","selector":"#optional-coupon"
+        }));
+    std::fs::write(scratch.0.join("basket.json"), public_journey.to_string()).unwrap();
+    let basket_grunt = |config| {
+        let mut command = profile_grunt(&scratch, config, "basket.json", "browser_scenarios");
+        command.env("HORDE_PASSWORD", "password");
+        start_grunt_command(command)
+    };
+    let (paris, _paris) = basket_grunt("basket-paris.json");
+    let (montreal, _montreal) = basket_grunt("basket-montreal.json");
+    let phases = serde_json::json!([{"name":"baseline","rate":4,"seconds":1},{"name":"peak","rate":8,"seconds":3}]);
+    let campaign = named_campaign(&scratch, [paris, montreal], phases.clone(), "json");
+    let cart = report(&campaign);
+    assert!(campaign.status.success(), "{cart}");
+    assert_eq!(cart["scenario"], "journey");
+    assert_eq!(cart["budget_unit"], "iterations");
+    assert_eq!(cart["phases"][1]["regions"][0]["iteration_budget"], 18);
+    for phase in cart["phases"].as_array().unwrap() {
+        for row in phase["sites"].as_array().unwrap() {
+            assert!(row["completed"].as_u64().unwrap() > 0);
+            assert_eq!(row["failed"], 0);
+            assert!(row["p95_ms"].is_number() && row["iterations_per_second"].is_number());
+        }
+    }
+    let mut live_phases = phases;
+    live_phases[1]["seconds"] = 6.into();
+    let live = named_campaign(&scratch, [paris, montreal], live_phases, "text");
+    assert!(live.status.success());
+    let progress = String::from_utf8(live.stderr).unwrap();
+    assert!(
+        progress.contains("Live peak")
+            && progress.contains("Iter/s")
+            && progress.contains("Montréal"),
+        "{progress}"
+    );
+    assert!(
+        progress.split("Live peak").skip(1).any(|tick| {
+            tick.lines().any(|line| {
+                line.starts_with("Country")
+                    && line.split_whitespace().rev().take(2).eq(["n/a", "0.00"])
+            }) && tick.contains(" | mean ")
+                && tick.contains(" vs first phase")
+        }),
+        "{progress}"
+    );
+    for level in ["Country", "Site"] {
+        assert!(
+            progress
+                .lines()
+                .any(|line| line.contains(&format!("| {level} "))
+                    && line.contains(" | mean ")
+                    && line.contains(" vs first phase")),
+            "{progress}"
+        );
+        assert!(
+            progress
+                .lines()
+                .filter(|line| line.starts_with(level))
+                .any(|line| {
+                    line.split_whitespace()
+                        .rev()
+                        .nth(1)
+                        .and_then(|cell| cell.parse::<f64>().ok())
+                        .is_some_and(|rate| rate > 0.0)
+                }),
+            "{progress}"
+        );
+    }
+
     // A failed navigation still contributes an iteration and skips subsequent steps.
     scenario["steps"][1] =
         serde_json::json!({"action":"goto", "url": format!("http://{shop_address}/missing")});
@@ -1094,4 +1359,208 @@ fn distributed_browser_preflight_and_execution() {
     assert_eq!(result["scenarios"]["failed"], 1);
     assert_eq!(result["steps"][1]["failed"], 1);
     assert_eq!(result["steps"][2]["skipped"], 1);
+}
+
+#[test]
+fn campaign_coordinates_weighted_phases_and_stops_after_partial_results() {
+    use serde_json::json;
+    let scratch = Scratch::new("regional-campaign");
+    let output_path = scratch.0.join("campaign.txt");
+    let observed_path = output_path.clone();
+    let progress_path = scratch.0.join("progress.txt");
+    let observed_progress = progress_path.clone();
+    let (api, server) = start_observed_target(32, 1, move |request| {
+        if request == 10 {
+            let progress = std::fs::read_to_string(&observed_progress).unwrap();
+            assert!(progress.contains("Live baseline") && progress.contains("s remaining"));
+            for level in ["Country", "Site"] {
+                assert!(
+                    progress
+                        .lines()
+                        .filter(|line| line.starts_with(level))
+                        .any(|line| {
+                            let mut columns = line.split_whitespace().rev();
+                            let positive = |cell: Option<&str>| {
+                                cell.and_then(|s| s.parse::<f64>().ok())
+                                    .is_some_and(|v| v > 0.0)
+                            };
+                            positive(columns.next()) && positive(columns.next())
+                        }),
+                    "{progress}"
+                );
+            }
+            assert!(
+                !std::fs::read_to_string(&observed_path)
+                    .unwrap()
+                    .contains("Phase baseline")
+            );
+        }
+        // The first twelve GETs belong to the baseline. Inspect stdout before
+        // replying to the first GET of the peak, while the campaign is running.
+        if request == 12 {
+            let text = std::fs::read_to_string(&observed_path).unwrap();
+            assert!(text.contains("Phase baseline"));
+            assert!(
+                text.lines()
+                    .any(|line| line.starts_with("Site") && line.contains("paris-dc1"))
+            );
+            assert!(!text.contains("Phase peak") && !text.contains("COMPLETE"));
+        }
+        request == 0
+    });
+    let url = format!("http://{api}/");
+    let grunt_config = scratch.0.join("grunt.json");
+    std::fs::write(&grunt_config, json!({
+        "listen": "127.0.0.1:0",
+        "campaign_target": {"url": url, "allowed_ips":["127.0.0.1"]},
+        "controller_cert": [fixture("controller.der")],
+        "tls": {"ca":[fixture("ca.der")],"cert":fixture("server.der"),"key":fixture("server-key.der")}
+    }).to_string()).unwrap();
+    let start = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_horde"));
+        cmd.args(["grunt", "--config"]).arg(&grunt_config);
+        start_grunt_command(cmd)
+    };
+    let (paris, _first) = start();
+    let (lyon, _second) = start();
+    let (paris_b, _third) = start();
+    let _ = inventory_command(&scratch, &[paris, lyon, paris_b], "preflight");
+    let config = scratch.0.join("controller.json");
+    std::fs::write(&config, json!({
+        "inventory":"inventory.json",
+        "tls":{"ca":[fixture("ca.der")],"cert":fixture("controller.der"),"key":fixture("controller-key.der")}
+    }).to_string()).unwrap();
+    let mut plan = json!({
+        "url":url,
+        "regions":[{"country":"FR","site":"paris-dc1","grunt":paris,"percent":50,"concurrency":2},
+                   {"country":"FR","site":"lyon-dc2","grunt":lyon,"percent":25,"concurrency":1},
+                   {"country":"FR","site":"paris-dc1","grunt":paris_b,"percent":25,"concurrency":1}],
+        "phases":[{"name":"baseline","rate":4,"seconds":1},{"name":"peak","rate":8,"seconds":1}]
+    });
+    let plan_path = scratch.0.join("plan.json");
+    let command = |plan: &Value, options: &[&str]| {
+        std::fs::write(&plan_path, plan.to_string()).unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_horde"));
+        cmd.arg("campaign")
+            .arg("--config")
+            .arg(&config)
+            .arg("--plan")
+            .arg(&plan_path)
+            .args(options);
+        cmd
+    };
+    let run = |plan: &Value, options: &[&str]| command(plan, options).output_timeout().unwrap();
+    let mut live_plan = plan.clone();
+    live_plan["phases"][0]["seconds"] = json!(3);
+    let status = command(&live_plan, &["--format", "text"])
+        .stderr(std::fs::File::create(&progress_path).unwrap())
+        .stdout(std::fs::File::create(&output_path).unwrap())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let text = std::fs::read_to_string(&output_path).unwrap();
+    assert!(text.ends_with("Campaign | COMPLETE WITH ERRORS\n"));
+    for phase in ["Phase baseline", "Phase peak"] {
+        assert!(text.contains(phase));
+    }
+    assert!(text.contains("Failed %") && text.contains("p95 ms"));
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.starts_with("Country") && line.contains("3/3"))
+            .count(),
+        2
+    );
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.starts_with("Site")
+                && line.contains("paris-dc1")
+                && line.contains("2/2"))
+            .count(),
+        2
+    );
+    let output = run(&plan, &[]);
+    let result = report(&output);
+    assert!(output.status.success(), "{result}");
+    assert_eq!(result["partial"], false);
+    for (phase, counts) in result["phases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip([[2, 1, 1], [4, 2, 2]])
+    {
+        let rows = phase["regions"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        for ((row, count), (site, address)) in rows.iter().zip(counts).zip([
+            ("paris-dc1", paris),
+            ("lyon-dc2", lyon),
+            ("paris-dc1", paris_b),
+        ]) {
+            assert_eq!(row["country"], "FR");
+            assert_eq!(row["site"], site);
+            assert_eq!(row["grunt"], address.to_string());
+            assert_eq!(row["metrics"]["completed"], count);
+
+            assert!(row["p95_ms"].is_number());
+        }
+        let sites = phase["sites"].as_array().unwrap();
+        assert_eq!(sites.len(), 2);
+        let countries = phase["countries"].as_array().unwrap();
+        assert_eq!(countries.len(), 1);
+        for group in sites.iter().chain(countries) {
+            assert_eq!(group["country"], "FR");
+            let members: Vec<_> = rows
+                .iter()
+                .filter(|row| group.get("site").is_none() || group["site"] == row["site"])
+                .collect();
+            let completed: u64 = members
+                .iter()
+                .map(|r| r["metrics"]["completed"].as_u64().unwrap())
+                .sum();
+            let failed: u64 = members
+                .iter()
+                .map(|r| r["metrics"]["failed"].as_u64().unwrap())
+                .sum();
+            let window = members
+                .iter()
+                .map(|r| r["elapsed_seconds"].as_f64().unwrap())
+                .fold(1.0, f64::max);
+            assert_eq!(group["reporting_grunts"], members.len());
+            assert_eq!(group["partial"], false);
+            assert_eq!(group["completed"], completed);
+            assert_eq!(group["failed"], failed);
+            assert_eq!(
+                group["failure_rate_percent"],
+                100.0 * failed as f64 / completed as f64
+            );
+            assert!(
+                (group["requests_per_second"].as_f64().unwrap() - completed as f64 / window).abs()
+                    < 1e-9
+            );
+            // With at most eight requests the nearest-rank p95 is the maximum.
+            let p95 = members
+                .iter()
+                .map(|r| r["p95_ms"].as_f64().unwrap())
+                .fold(0.0, f64::max);
+            assert_eq!(group["p95_ms"].as_f64(), Some(p95));
+        }
+        assert_eq!(countries[0]["failed"], u64::from(phase["name"] == "peak"));
+    }
+    server.join().unwrap();
+    plan["url"] = json!(format!("http://{api}/different-api"));
+    let output = run(&plan, &[]);
+    assert!(!output.status.success());
+    let partial = report(&output);
+    let country = &partial["phases"][0]["countries"][0];
+    assert_eq!(country["partial"], true);
+    assert_eq!(country["reporting_grunts"], 0);
+    assert!(country["p95_ms"].is_null());
+    assert!(country["requests_per_second"].is_null());
+    assert_eq!(partial["partial"], true);
+    assert_eq!(partial["phases"].as_array().unwrap().len(), 1);
+    assert_eq!(partial["phases"][0]["regions"][0]["site"], "paris-dc1");
+    assert!(partial["phases"][0]["regions"][0].get("metrics").is_none());
+    let text = run(&plan, &["--format", "text"]);
+    assert!(!text.status.success());
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("PARTIAL") && text.contains("0/3") && text.contains("n/a"));
 }

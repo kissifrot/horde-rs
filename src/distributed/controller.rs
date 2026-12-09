@@ -4,13 +4,14 @@ use super::{
     AgentOutcome, Aggregate, Budget, Cancellation, CompletedResult, DecodeLimits,
     MAX_ENVELOPE_BYTES, split_budget,
     transport::{
-        ALPN, ErrorCode, MAX_RESULT_METADATA, Operation, Reply, Request, RunStatus, VERSION,
-        read_frame_limited, write_frame,
+        ALPN, ErrorCode, LIVE_ALPN, MAX_RESULT_METADATA, Operation, Reply, Request, RequestCounts,
+        RunStatus, STEP_ALPN, VERSION, read_frame_limited, write_frame,
     },
 };
 use futures_util::{StreamExt, future::join_all, stream};
 pub use scenarios::{
-    ScenarioAgent, ScenarioControllerReport, ScenarioMeasurement, ScenarioPreflight,
+    PreparedScenario, ScenarioAgent, ScenarioControllerReport, ScenarioMeasurement,
+    ScenarioPreflight,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -18,6 +19,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+use tokio::sync::watch;
 use tokio::{
     io::AsyncReadExt,
     net::TcpStream,
@@ -158,7 +160,7 @@ impl Controller {
                     tokio::select! {
                         biased;
                         _ = crate::wait_for_cancel(&mut cancellation) => Err("preflight interrupted".into()),
-                        connection = timeout(IO_TIMEOUT, self.connect(grunt)) => {
+                        connection = timeout(IO_TIMEOUT, self.connect(grunt, false)) => {
                             let (epoch, _) = connection.map_err(|_| "timed out waiting for Grunt hello")??;
                             Ok(epoch)
                         }
@@ -178,6 +180,54 @@ impl Controller {
         budget: Budget,
         deadline: Duration,
         cancel: Cancellation,
+    ) -> Result<ControllerReport, BoxError> {
+        self.run_inner(grunts, profile, budget, deadline, cancel, None)
+            .await
+    }
+
+    /// Run one GET profile and publish provisional counts on the existing control session.
+    pub async fn run_with_progress(
+        &self,
+        grunt: &Grunt,
+        profile: &str,
+        budget: Budget,
+        deadline: Duration,
+        cancel: Cancellation,
+        progress: &watch::Sender<Option<RequestCounts>>,
+    ) -> Result<ControllerReport, BoxError> {
+        let report = self
+            .run_inner(
+                std::slice::from_ref(grunt),
+                profile,
+                budget,
+                deadline,
+                cancel,
+                Some(progress),
+            )
+            .await;
+        let final_counts = report
+            .as_ref()
+            .ok()
+            .filter(|r| !r.aggregate.is_partial())
+            .map(|r| {
+                let metrics = r.aggregate.metrics();
+                RequestCounts {
+                    completed: metrics.completed,
+                    failed: metrics.failed,
+                }
+            });
+        progress.send_replace(final_counts);
+        report
+    }
+
+    async fn run_inner(
+        &self,
+        grunts: &[Grunt],
+        profile: &str,
+        budget: Budget,
+        deadline: Duration,
+        cancel: Cancellation,
+        progress: Option<&watch::Sender<Option<RequestCounts>>>,
     ) -> Result<ControllerReport, BoxError> {
         if profile.is_empty() || profile.len() > 64 {
             return Err("invalid controller configuration or Grunt address".into());
@@ -204,7 +254,7 @@ impl Controller {
                         // the connection and lets the Grunt's disconnect grace take effect.
                         timeout_at(
                             start + deadline,
-                            self.drive(grunt, run_id, profile, share, cancel),
+                            self.drive(grunt, run_id, profile, share, cancel, progress),
                         )
                         .await
                         .ok()
@@ -270,8 +320,11 @@ impl Controller {
         profile: &str,
         budget: Budget,
         cancel: Cancellation,
+        progress: Option<&watch::Sender<Option<RequestCounts>>>,
     ) -> Result<Outcome, BoxError> {
-        let connection = self.connect_for_submission(grunt, &cancel).await?;
+        let connection = self
+            .connect_for_submission(grunt, &cancel, progress.is_some())
+            .await?;
         Self::drive_connected(
             connection,
             run_id,
@@ -281,6 +334,8 @@ impl Controller {
             },
             None,
             cancel,
+            progress,
+            None,
         )
         .await
     }
@@ -289,12 +344,13 @@ impl Controller {
         &self,
         grunt: &Grunt,
         cancel: &Cancellation,
+        live: bool,
     ) -> Result<GruntConnection, BoxError> {
         let mut cancellation = cancel.subscribe();
         tokio::select! {
             biased;
             _ = crate::wait_for_cancel(&mut cancellation) => Err("submission interrupted".into()),
-            connection = timeout(IO_TIMEOUT, self.connect(grunt)) => connection?,
+            connection = timeout(IO_TIMEOUT, self.connect(grunt, live)) => connection?,
         }
     }
 
@@ -304,15 +360,57 @@ impl Controller {
         operation: Operation,
         scenario: Option<(usize, u64)>,
         cancel: Cancellation,
+        progress: Option<&watch::Sender<Option<RequestCounts>>>,
+        step_updates: Option<&watch::Sender<Vec<crate::StepCounts>>>,
     ) -> Result<Outcome, BoxError> {
         if cancel.is_cancelled() {
             return Err("submission interrupted".into());
         }
         let mut cancellation = cancel.subscribe();
+        let limit = match &operation {
+            Operation::SubmitBudget { budget, .. } | Operation::SubmitScenario { budget, .. } => {
+                budget.requests
+            }
+            _ => None,
+        };
+        let inspect_steps =
+            step_updates.is_some() && stream.get_ref().1.alpn_protocol() == Some(STEP_ALPN);
+        let mut next_steps = Instant::now();
+        let mut previous = RequestCounts::default();
         let mut reply = exchange(&mut stream, epoch, run_id, operation).await?;
         let mut cancel_by = None;
         loop {
             match reply {
+                Reply::Progress {
+                    counts,
+                    ref mut steps,
+                } if progress.is_some() => {
+                    if counts.failed >= previous.failed
+                        && counts.failed <= counts.completed
+                        && counts.completed - counts.failed >= previous.completed - previous.failed
+                        && limit.is_none_or(|n| counts.completed <= n)
+                    {
+                        if let (Some(tx), Some(steps), Some((expected, budget))) =
+                            (step_updates, steps.take(), scenario)
+                            && inspect_steps
+                            && steps.len() == expected
+                            && steps
+                                .iter()
+                                .all(|s| s.completed <= budget && s.failed <= s.completed)
+                            && tx
+                                .borrow()
+                                .iter()
+                                .zip(&steps)
+                                .all(|(old, new)| new.since(*old).is_some())
+                        {
+                            tx.send_replace(steps);
+                        }
+                        previous = counts;
+                        if let Some(tx) = progress {
+                            tx.send_replace(Some(counts));
+                        }
+                    }
+                }
                 Reply::State {
                     status: RunStatus::Complete,
                 } => {
@@ -375,16 +473,36 @@ impl Controller {
                     _ = crate::wait_for_cancel(&mut cancellation) => continue,
                     () = sleep(Duration::from_millis(25)) => {}
                 }
-                reply = exchange(&mut stream, epoch, run_id, Operation::Inspect).await?;
+                let operation = if inspect_steps && Instant::now() >= next_steps {
+                    next_steps = Instant::now() + Duration::from_millis(250);
+                    Operation::InspectSteps
+                } else {
+                    Operation::Inspect
+                };
+                reply = exchange(&mut stream, epoch, run_id, operation).await?;
             }
         }
     }
 
-    async fn connect(&self, grunt: &Grunt) -> Result<([u8; 16], TlsStream<TcpStream>), BoxError> {
+    async fn connect(
+        &self,
+        grunt: &Grunt,
+        live: bool,
+    ) -> Result<([u8; 16], TlsStream<TcpStream>), BoxError> {
         let tcp = TcpStream::connect(grunt.address).await?;
         tcp.set_nodelay(true)?;
-        let mut tls = self.tls.connect(grunt.server_name.clone(), tcp).await?;
-        if tls.get_ref().1.alpn_protocol() != Some(ALPN) {
+        let mut tls = if live {
+            self.tls
+                .with_alpn(vec![STEP_ALPN.to_vec(), LIVE_ALPN.to_vec(), ALPN.to_vec()])
+                .connect(grunt.server_name.clone(), tcp)
+                .await?
+        } else {
+            self.tls.connect(grunt.server_name.clone(), tcp).await?
+        };
+        let negotiated = tls.get_ref().1.alpn_protocol();
+        if !(negotiated == Some(ALPN)
+            || live && (negotiated == Some(LIVE_ALPN) || negotiated == Some(STEP_ALPN)))
+        {
             return Err("unexpected Grunt TLS protocol".into());
         }
         let Reply::Hello {

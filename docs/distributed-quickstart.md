@@ -5,6 +5,9 @@ GET profile or a named HTTP scenario against its own loopback targets, or a loca
 the controller over mutual TLS, and the controller verifies each Grunt's identity.
 See the [workload diagram](distributed.md#how-distributed-mode-works).
 
+For a weighted GET test against one HTTPS endpoint from several countries,
+see [regional campaigns](campaigns.md).
+
 ## Try two Grunts on one machine
 
 Put a Horde binary with distributed support on your PATH and run the

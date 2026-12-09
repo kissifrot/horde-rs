@@ -87,10 +87,12 @@ async fn stdio_exposes_references_and_offline_tools() {
         }
 
         let listed = request!("resources/list", json!({}));
-        assert_eq!(listed["result"]["resources"].as_array().unwrap().len(), 6);
+        assert_eq!(listed["result"]["resources"].as_array().unwrap().len(), 8);
         let login = request!("resources/read", json!({"uri":"horde://reference/examples/login.json"}));
         let login = login["result"]["contents"][0]["text"].as_str().unwrap();
         assert_eq!(login, include_str!("../examples/login.json"));
+        let basket = request!("resources/read", json!({"uri":"horde://reference/examples/shop-basket.json"}));
+        assert_eq!(basket["result"]["contents"][0]["text"], include_str!("../examples/shop-basket.json"));
         let unknown = request!("resources/read", json!({"uri":"file:///Cargo.toml"}));
         assert_eq!(unknown["error"]["code"], -32002);
 
@@ -152,6 +154,19 @@ async fn stdio_exposes_references_and_offline_tools() {
         assert_eq!(summary["failure_rate_percent"], 25.0);
         assert_eq!(summary["latency_ms"]["p95"], 24);
         assert_eq!(summary["thresholds"]["failure_rate_percent"]["passed"], false);
+        let group = json!({"country":"FR","partial":true,"reporting_grunts":1,"grunts":2,"requests_per_second":1.5,"failure_rate_percent":25.0,"p95_ms":42.0});
+        let campaign = request!("tools/call",json!({"name":"summarize_report","arguments":{"report":{
+            "schema_version":1,"type":"campaign","partial":true,"interruption":"SIGINT","phases":[{
+                "name":"peak","seconds":2,"rate":4,"sites":[],"countries":[group],
+                "regions":[{"status":"complete","metrics":{"completed":4,"failed":1}},{"grunt":"127.0.0.1:7072","status":"missing"}]
+            }]
+        }}}));
+        let campaign = &campaign["result"]["structuredContent"];
+        assert_eq!(campaign["partial"], true);
+        let phase = &campaign["phases"][0];
+        assert_eq!(phase["countries"][0],group);
+        assert_eq!(phase["failure_rate_percent"],25.0);
+        assert_eq!(phase["unreported_grunts"][0]["status"],"missing");
         client.finish().await;
     })
     .await
@@ -332,6 +347,7 @@ mod distributed {
                 .iter()
                 .map(|tool| tool["name"].as_str().unwrap())
                 .collect::<Vec<_>>();
+            assert!(names.contains(&"prepare_campaign"));
             assert!(names.contains(&"preflight_grunts"));
             assert!(names.contains(&"prepare_distributed_test"));
             let listed = successful_call(&mut client, "list_inventories", json!({})).await;
@@ -370,6 +386,29 @@ mod distributed {
             )
             .await;
 
+            let mut plan = json!({"url":"http://127.0.0.1:8080/", "regions":[
+                {"country":"FR","site":"Paris","grunt":first,"percent":75,"concurrency":2},
+                {"country":"FR","site":"Lyon","grunt":second,"percent":25,"concurrency":1}
+            ],"phases":[{"name":"baseline","rate":4,"seconds":2},{"name":"peak","rate":8,"seconds":3}]});
+            let preview = successful_call(&mut client, "prepare_campaign", json!({"inventory":"local","plan":plan})).await;
+            assert_eq!(preview["plan"], plan);
+            assert_eq!(preview["connectivity_checked"], false);
+            assert_eq!(preview["argv"][1], "campaign");
+            assert_eq!(preview["argv"][3], json!(config));
+            assert_eq!(preview["phases"][1]["assignments"][0]["request_budget"], 18);
+            assert_eq!(preview["phases"][1]["assignments"][1]["target_rps"], 2);
+            plan["scenario"] = json!("shop-basket");
+            assert_eq!(call(&mut client, "prepare_campaign", json!({"inventory":"local","plan":plan})).await["isError"],true);
+            plan.as_object_mut().unwrap().remove("url");
+            let journeys = successful_call(&mut client,"prepare_campaign",json!({"inventory":"local","plan":plan})).await;
+            assert_eq!(journeys["phases"][1]["budget_unit"],"iterations");
+            assert_eq!(journeys["phases"][1]["assignments"][0]["iteration_budget"],18);
+            assert_eq!(journeys["phases"][1]["assignments"][1]["target_iterations_per_second"],2);
+            plan["regions"][1]["percent"] = json!(24);
+            assert_eq!(call(&mut client,"prepare_campaign",json!({"inventory":"local","plan":plan})).await["isError"],true);
+            plan["regions"][1]["percent"] = json!(25);
+            plan["regions"][1]["grunt"] = json!("127.0.0.1:0");
+            assert_eq!(call(&mut client,"prepare_campaign",json!({"inventory":"local","plan":plan})).await["isError"],true);
             let prepared = successful_call(
                 &mut client,
                 "prepare_distributed_test",

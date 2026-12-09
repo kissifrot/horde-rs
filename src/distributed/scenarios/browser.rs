@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::process::Stdio;
 use tokio::{
-    io::AsyncWriteExt,
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
     time::{Instant, MissedTickBehavior},
 };
@@ -110,10 +110,18 @@ struct Iteration {
     failed: bool,
 }
 
-async fn iteration(input: std::sync::Arc<str>) -> Result<(Iteration, Duration), RunStatus> {
+async fn iteration(
+    input: std::sync::Arc<str>,
+    live: Option<&crate::progress::StepProgress>,
+    step_count: usize,
+) -> Result<(Iteration, Duration), RunStatus> {
     let start = Instant::now();
-    let mut child = node(include_str!("../../browser.cjs"))
-        .args(["--", "measure"])
+    let mut command = node(include_str!("../../browser.cjs"));
+    command.args(["--", "measure"]);
+    if live.is_some() {
+        command.arg("live-steps");
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -125,14 +133,33 @@ async fn iteration(input: std::sync::Arc<str>) -> Result<(Iteration, Duration), 
         .write_all(input.as_bytes())
         .await
         .map_err(|_| RunStatus::Failed)?;
-    let output = child
-        .wait_with_output()
-        .await
-        .map_err(|_| RunStatus::Failed)?;
-    if !output.status.success() {
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut observed = 0;
+    let mut report: Option<Iteration> = None;
+    while let Some(line) = lines.next_line().await.map_err(|_| RunStatus::Failed)? {
+        if report.is_some() {
+            return Err(RunStatus::Failed);
+        }
+        if let Some(live) = live
+            && line.starts_with('[')
+        {
+            let (index, micros, failed): (usize, u64, bool) =
+                serde_json::from_str(&line).map_err(|_| RunStatus::Failed)?;
+            if index != observed || index >= step_count {
+                return Err(RunStatus::Failed);
+            }
+            live.record(index, Duration::from_micros(micros), failed);
+            observed += 1;
+        } else {
+            report = Some(serde_json::from_str(&line).map_err(|_| RunStatus::Failed)?);
+        }
+    }
+    let report = report.ok_or(RunStatus::Failed)?;
+    if !child.wait().await.map_err(|_| RunStatus::Failed)?.success()
+        || live.is_some() && observed != report.durations.len()
+    {
         return Err(RunStatus::Failed);
     }
-    let report = serde_json::from_slice(&output.stdout).map_err(|_| RunStatus::Failed)?;
     Ok((report, start.elapsed()))
 }
 
@@ -157,10 +184,18 @@ pub(super) async fn run(
     budget: Budget,
     steps: usize,
     timeout: Duration,
+    progress: Option<&crate::RunProgress>,
 ) -> Result<ScenarioPayload, RunStatus> {
     document["timeoutMs"] = (timeout.as_millis() as u64).into();
     let mut inputs = crate::browser::BrowserInputs::new(document);
     let iterations = budget.requests.expect("validated browser budget");
+    let start = Instant::now();
+    let end = budget.duration.map(|duration| start + duration);
+    // Browser completions are collected serially by the buffered stream.
+    let live = progress
+        .map(|p| p.start(start.into_std(), 1))
+        .transpose()
+        .map_err(|_| RunStatus::Failed)?;
     let mut clock = tokio::time::interval(Duration::from_nanos(
         1_000_000_000u64.div_ceil(budget.rate_per_second),
     ));
@@ -169,10 +204,22 @@ pub(super) async fn run(
         if i == iterations {
             return None;
         }
-        clock.tick().await;
+        if let Some(end) = end {
+            if tokio::time::timeout_at(end, clock.tick()).await.is_err() || Instant::now() >= end {
+                return None;
+            }
+        } else {
+            clock.tick().await;
+        }
         Some(((), (i + 1, clock)))
     })
-    .map(|()| iteration(inputs.next_input()))
+    .map(|()| {
+        iteration(
+            inputs.next_input(),
+            progress.and_then(|p| p.steps.as_deref()),
+            steps,
+        )
+    })
     .buffer_unordered(budget.concurrency as usize);
     tokio::pin!(work);
     let mut measures = (0..=steps)
@@ -185,6 +232,14 @@ pub(super) async fn run(
             return Err(RunStatus::Failed);
         }
         measures[0].record(elapsed, report.failed)?;
+        if let Some(live) = &live {
+            let total = &measures[0];
+            live[0].record(
+                total.latency.as_ref().unwrap().len() as usize,
+                total.failed as usize,
+                report.failed,
+            );
+        }
         for (i, micros) in report.durations.into_iter().enumerate() {
             measures[i + 1].record(Duration::from_micros(micros), report.failed && i + 1 == n)?;
         }

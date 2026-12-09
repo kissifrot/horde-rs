@@ -19,9 +19,19 @@ const VALIDATE: &str = "validate_scenario";
 const SUMMARIZE: &str = "summarize_report";
 const REFERENCES: &[(&str, &str, &str)] = &[
     (
+        "horde://reference/schemas/campaign.schema.json",
+        "campaign.schema.json",
+        include_str!("../schemas/campaign.schema.json"),
+    ),
+    (
         "horde://reference/schemas/browser-v1.schema.json",
         "browser-v1.schema.json",
         crate::browser::SCHEMA,
+    ),
+    (
+        "horde://reference/examples/shop-basket.json",
+        "shop-basket.json",
+        include_str!("../examples/shop-basket.json"),
     ),
     (
         "horde://reference/examples/browser-cart.json",
@@ -93,7 +103,9 @@ impl ServerHandler for Horde {
              To rotate data in either kind, put rows with identical string columns in variants and reference \
              them as {{column}}. Each Grunt shuffles its rows and uses one whole row per iteration. \
              Call validate_scenario with kind http (default) or browser. Use dummy environment values for \
-             validation and keep real credentials in the environment of the separately launched CLI.",
+             validation and keep real credentials in the environment of the separately launched CLI. \
+             For campaigns, use campaign.schema.json and prepare_campaign when an inventory is configured. \
+             Use summarize_report on the final campaign JSON.",
         )
     }
 
@@ -154,7 +166,7 @@ impl ServerHandler for Horde {
                     "required": ["report"],
                     "additionalProperties": false,
                     "properties": {
-                        "report": {"type": "object", "description": "Parsed output from a Horde run with --json."}
+                        "report": {"type": "object", "description": "Parsed Horde JSON report, including horde campaign --format json."}
                     }
                 }),
             ),
@@ -274,11 +286,77 @@ struct ReportArguments {
     report: Value,
 }
 
+fn summarize_campaign(report: &Value) -> Result<Value, &'static str> {
+    let phases = report["phases"]
+        .as_array()
+        .ok_or("Expected campaign phases.")?;
+    let partial = report["partial"]
+        .as_bool()
+        .ok_or("Expected campaign completion status.")?;
+    let mut summaries = Vec::with_capacity(phases.len());
+    for phase in phases {
+        let name = phase["name"]
+            .as_str()
+            .ok_or("Expected a campaign phase name.")?;
+        let rows = phase["regions"]
+            .as_array()
+            .ok_or("Expected campaign Grunt rows.")?;
+        let mut completed = 0u64;
+        let mut failed = 0u64;
+        let mut reporting = 0;
+        for row in rows {
+            if let Some(metrics) = row.get("metrics") {
+                let count = metrics["completed"]
+                    .as_u64()
+                    .ok_or("Expected a completed count.")?;
+                let errors = metrics["failed"]
+                    .as_u64()
+                    .filter(|n| *n <= count)
+                    .ok_or("Invalid campaign failure count.")?;
+                completed = completed
+                    .checked_add(count)
+                    .ok_or("Campaign count overflow.")?;
+                failed = failed
+                    .checked_add(errors)
+                    .ok_or("Campaign count overflow.")?;
+                reporting += 1;
+            }
+        }
+        let mut summary = json!({
+            "name": name, "seconds": phase["seconds"], "rate":phase["rate"],
+            "completed":completed,"failed":failed,"reporting_grunts":reporting,"grunts":rows.len(),
+            "failure_rate_percent": (completed > 0).then(|| 100.0 * failed as f64 / completed as f64),
+        });
+        // Early version 1 reports only provided per-Grunt measurements.
+        match (phase.get("sites"), phase.get("countries")) {
+            (Some(Value::Array(sites)), Some(Value::Array(countries))) => {
+                summary["sites"] = json!(sites);
+                summary["countries"] = json!(countries);
+                summary["unreported_grunts"] = json!(
+                    rows.iter()
+                        .filter(|r| r.get("metrics").is_none())
+                        .collect::<Vec<_>>()
+                );
+            }
+            (None, None) => summary["regions"] = json!(rows),
+            _ => return Err("Expected site and country summary arrays."),
+        }
+        summaries.push(summary);
+    }
+    Ok(
+        json!({"type":"campaign","partial":partial,"interruption":report["interruption"],
+        "metrics_scope":"confirmed_grunt_results","budget_unit":report.get("budget_unit").cloned().unwrap_or(json!("requests")), "scenario":report["scenario"],"phases":summaries}),
+    )
+}
+
 fn summarize_report(report: &Value) -> Result<Value, &'static str> {
     if report["schema_version"].as_u64() != Some(1) {
         return Err("Expected a Horde report with schema_version 1.");
     }
     let kind = report.get("type").and_then(Value::as_str);
+    if kind == Some("campaign") {
+        return summarize_campaign(report);
+    }
     if kind == Some("interrupted") {
         return Ok(json!({
             "type": "interrupted",
@@ -309,7 +387,11 @@ fn summarize_report(report: &Value) -> Result<Value, &'static str> {
             &report["requests_per_second"],
             &report["latency_ms"],
         ),
-        _ => return Err("Expected a request, scenario, distributed or interrupted run report."),
+        _ => {
+            return Err(
+                "Expected a request, scenario, distributed, campaign or interrupted run report.",
+            );
+        }
     };
     let completed = totals["completed"].as_u64();
     let failed = totals["failed"].as_u64();

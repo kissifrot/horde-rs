@@ -1429,6 +1429,7 @@ async fn run_scenario_impl(
             return Ok(None);
         }
         let worker_cancel = cancel.clone();
+        let live_steps = progress.and_then(|p| p.steps.clone());
         let progress = worker_progress.clone();
         let scenario = Arc::clone(&scenario);
         let deck = deck.clone();
@@ -1509,7 +1510,9 @@ async fn run_scenario_impl(
                                     use std::io::Write;
                                     let _ = writeln!(std::io::stderr().lock(), "[+{:.3}s] [user {user_id} scenario {iteration}] step {:?} failed errors=variable field={} reason={:?}", started.elapsed().as_secs_f64(), step.name, error.field, error.reason);
                                 }
-                                steps[index].record(step_started.elapsed(), true, None, &[(true, "variable")], bounded_latency);
+                                let latency = step_started.elapsed();
+                                if let Some(live) = &live_steps { live.record(index, latency, true); }
+                                steps[index].record(latency, true, None, &[(true, "variable")], bounded_latency);
                                 run_failed = true;
                                 break;
                             }
@@ -1636,6 +1639,7 @@ async fn run_scenario_impl(
                             }
                             let _ = writeln!(stderr);
                         }
+                        if let Some(live) = &live_steps { live.record(index, latency, failed); }
                         steps[index].record(latency, failed, status, &errors, bounded_latency);
                         if failed {
                             run_failed = true;

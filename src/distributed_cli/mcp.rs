@@ -27,6 +27,7 @@ const LIST_GRUNTS: &str = "list_grunts";
 const ADD_GRUNT: &str = "add_grunt";
 const REMOVE_GRUNT: &str = "remove_grunt";
 const PREFLIGHT: &str = "preflight_grunts";
+const PREPARE_CAMPAIGN: &str = "prepare_campaign";
 const PREPARE: &str = "prepare_distributed_test";
 
 #[derive(Clone)]
@@ -131,6 +132,13 @@ impl Controllers {
                 read_only().open_world(true),
             ),
             tool(
+                PREPARE_CAMPAIGN,
+                "Validate a URL or installed scenario campaign against a named inventory and preview per-Grunt request or journey budgets for every phase. Save the returned plan as campaign.json before running the returned CLI arguments.",
+                json!({"inventory":inventory,"plan":serde_json::from_str::<Value>(include_str!("../../schemas/campaign.schema.json")).expect("embedded campaign schema")}),
+                &["inventory", "plan"],
+                read_only(),
+            ),
+            tool(
                 PREPARE,
                 "Preview a request budget or an installed scenario's iteration budget. Return controller arguments for manual execution.",
                 json!({"inventory": inventory, "requests": positive_integer,
@@ -161,6 +169,7 @@ impl Controllers {
             ADD_GRUNT => self.add(arguments).await,
             REMOVE_GRUNT => self.remove(arguments).await,
             PREFLIGHT => self.preflight(arguments).await,
+            PREPARE_CAMPAIGN => self.prepare_campaign(arguments),
             PREPARE => self.prepare(arguments),
             _ => return None,
         })
@@ -223,6 +232,25 @@ impl Controllers {
         let (_, mut report) = preflight_report(&grunts, results, None);
         report["inventory"] = json!(args.inventory);
         Ok(report)
+    }
+
+    fn prepare_campaign(&self, arguments: Value) -> Result<Value, BoxError> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Arguments {
+            inventory: String,
+            plan: Value,
+        }
+        let args: Arguments = serde_json::from_value(arguments)?;
+        let plan: super::campaign::Campaign = serde_json::from_value(args.plan.clone())?;
+        let path = self.path(&args.inventory)?;
+        let config = ControllerConfig::read(path)?;
+        let grunts = inventory_grunts(&config, &Inventory::read(&config.inventory_path(path))?)?;
+        Ok(json!({
+            "inventory": args.inventory, "plan": args.plan, "phases": plan.preview(&grunts)?,
+            "connectivity_checked": false, "plan_filename": "campaign.json",
+            "argv": [std::env::current_exe()?, "campaign", "--config", path, "--plan", "campaign.json"]
+        }))
     }
 
     fn prepare(&self, arguments: Value) -> Result<Value, BoxError> {

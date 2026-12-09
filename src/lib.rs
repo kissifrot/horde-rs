@@ -14,7 +14,7 @@ use bytes::Bytes;
 pub use cancellation::Cancellation;
 use futures_util::StreamExt;
 pub use latency::BoundedLatency;
-pub use progress::{ProgressSnapshot, RunProgress};
+pub use progress::{ProgressSnapshot, RunProgress, StepCounts};
 use reqwest::{
     Client, Method, Url,
     header::{CONNECTION, HeaderMap, HeaderValue},

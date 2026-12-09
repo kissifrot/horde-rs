@@ -1,3 +1,4 @@
+mod campaign;
 mod inventory;
 #[cfg(feature = "mcp")]
 pub(crate) mod mcp;
@@ -52,6 +53,8 @@ pub(crate) enum Command {
     Grunt(GruntArgs),
     /// Split a request or scenario budget across Grunts and print merged results.
     Controller(ControllerArgs),
+    /// Run weighted regional HTTP phases and compare results by Grunt and site.
+    Campaign(campaign::CampaignArgs),
     /// Verify Grunt control connections through the authenticated hello.
     Preflight(PreflightArgs),
     /// Manage the Grunts available for future runs.
@@ -188,6 +191,7 @@ struct GruntConfig {
     allow_controller_ip: Vec<IpAddr>,
     #[serde(default, deserialize_with = "deserialize_target")]
     target: Option<reqwest::Url>,
+    campaign_target: Option<campaign::Target>,
     #[serde(default)]
     scenarios: BTreeMap<String, PathBuf>,
     #[serde(default)]
@@ -275,6 +279,7 @@ impl GruntArgs {
                 listen: self.listen.ok_or("missing --listen")?,
                 allow_controller_ip: self.allow_controller_ip,
                 target: self.target,
+                campaign_target: None,
                 scenarios: BTreeMap::new(),
                 browser_scenarios: BTreeMap::new(),
                 browser_run_deadline_seconds: None,
@@ -425,6 +430,7 @@ pub(crate) async fn run(command: Command) -> Result<ExitCode, BoxError> {
     let signals = crate::signals::install(cancel.clone(), false)?;
     match command {
         Command::Grunt(args) => serve(args.load()?, signals).await,
+        Command::Campaign(args) => campaign::run(args, cancel, signals).await,
         Command::Controller(args) => coordinate(args, cancel, signals).await,
         Command::Preflight(args) => preflight(args, cancel, signals).await,
         Command::Inventory(args) => args.run(),
@@ -449,7 +455,7 @@ async fn serve(
         .into());
     }
     let listener_policy = ListenerPolicy::for_listener(args.listen, args.allow_controller_ip)?;
-    let requests = args
+    let mut requests: BTreeMap<_, _> = args
         .target
         .map(|target| {
             request_profile(target, args.user_agent.as_deref())
@@ -458,6 +464,15 @@ async fn serve(
         .transpose()?
         .into_iter()
         .collect();
+    if let Some(target) = args.campaign_target {
+        let profile = target
+            .install(&args.controller_cert, args.user_agent.as_deref())
+            .await?;
+        requests.insert(
+            horde_rs::distributed::transport::campaign_profile_name(&profile.plan.url),
+            profile,
+        );
+    }
     let scenarios = scenarios::load(
         args.scenarios,
         args.browser_scenarios,
@@ -511,6 +526,20 @@ async fn serve(
 }
 
 fn request_profile(target: reqwest::Url, user_agent: Option<&str>) -> Result<Profile, BoxError> {
+    let target_ip = target
+        .host_str()
+        .and_then(|host| host.trim_matches(['[', ']']).parse::<IpAddr>().ok())
+        .map(|ip| ip.to_canonical())
+        .filter(IpAddr::is_loopback)
+        .ok_or("Grunt target requires a literal loopback IP")?;
+    fixed_profile(target, user_agent, vec![target_ip.into()])
+}
+
+fn fixed_profile(
+    target: reqwest::Url,
+    user_agent: Option<&str>,
+    networks: Vec<ipnet::IpNet>,
+) -> Result<Profile, BoxError> {
     let mut headers = HeaderMap::new();
     let mut max_header_bytes = 0;
     if let Some(user_agent) = user_agent {
@@ -520,18 +549,12 @@ fn request_profile(target: reqwest::Url, user_agent: Option<&str>) -> Result<Pro
         max_header_bytes = USER_AGENT.as_str().len() + value.as_bytes().len();
         headers.insert(USER_AGENT, value);
     }
-    let target_ip = target
-        .host_str()
-        .and_then(|host| host.trim_matches(['[', ']']).parse::<IpAddr>().ok())
-        .map(|ip| ip.to_canonical())
-        .filter(IpAddr::is_loopback)
-        .ok_or("Grunt target requires a literal loopback IP")?;
     let mut origin = target.clone();
     origin.set_path("/");
     origin.set_query(None);
     let policy = GruntPolicy::new(
         vec![origin],
-        vec![target_ip.into()],
+        networks,
         ResourceLimits {
             max_active_runs: 1,
             max_active_histogram_bytes: 8 * 1024 * 1024,

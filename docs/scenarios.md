@@ -227,27 +227,25 @@ asynchronous actions. A failed step stops the journey with a nonzero exit
 status. Validation checks the structure, URLs and required environment
 variables offline. Selectors are evaluated during execution.
 
-### Replay the local QLF cart journey
+### Replay a customer's basket edit
 
-The local file `examples/panier-qlf.json` is ignored by Git. It opens the
-collection, adds the product and size drawn from its variants, checks the quantity changes,
-signs in and selects home delivery. It then fills the CVC in the Adyen test
-iframe, clicks the visible Adyen payment button and checks the confirmation URL.
-With the browser dependencies installed
-as above, run these commands from the repository root in Bash or Zsh.
-The prompts keep credentials out of the scenario and shell history.
+The [shop-basket journey](../examples/shop-basket.json) uses the repository's
+demo shop. A customer arrives via a newsletter or social link, signs in,
+adds two items and removes one. The final selector checks that exactly one
+row remains in the basket.
+
+With the browser dependencies installed, serve the demo from the repository root:
 
 ```sh
-printf 'QLF login: '
-read -r QLF_LOGIN
-printf 'QLF password: '
-read -rs QLF_PASSWORD
-printf '\n'
-printf 'Adyen test CVC: '
-read -rs QLF_CVC
-printf '\n'
-export QLF_LOGIN QLF_PASSWORD QLF_CVC
-horde browser examples/panier-qlf.json --validate
-horde browser examples/panier-qlf.json
-unset QLF_LOGIN QLF_PASSWORD QLF_CVC
+python3 -m http.server 8080 --bind 127.0.0.1 --directory examples/browser-shop
 ```
+
+In another terminal, run the journey with the demo shop's test password:
+
+```sh
+HORDE_PASSWORD=password horde browser examples/shop-basket.json --validate
+HORDE_PASSWORD=password horde browser examples/shop-basket.json
+```
+
+To distribute the same journey across sites, follow the
+[named campaign example](campaigns.md#run-a-named-customer-journey).

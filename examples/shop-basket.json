@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "variants": [{"source": "newsletter"}, {"source": "social"}],
+  "steps": [
+    {"action": "goto", "url": "http://127.0.0.1:8080/?source={{source}}"},
+    {"action": "click", "selector": "#login-buton"},
+    {"action": "fill", "selector": "input[name=username]", "value": "login"},
+    {"action": "fill", "selector": "input[name=password]", "env": "HORDE_PASSWORD"},
+    {"action": "click", "selector": "button[type=submit]"},
+    {"action": "wait_visible", "selector": "#account"},
+    {"action": "goto", "url": "http://127.0.0.1:8080/article/an-article/"},
+    {"action": "click", "selector": "#add-to-cart"},
+    {"action": "click", "selector": "#add-to-cart"},
+    {"action": "click", "selector": "#cart"},
+    {"action": "wait_visible", "selector": "#cart-items tbody tr:nth-child(2)"},
+    {"action": "click", "selector": "#cart-items tbody tr:first-child .remove"},
+    {"action": "wait_visible", "selector": "#cart-items tbody tr:only-child"}
+  ]
+}

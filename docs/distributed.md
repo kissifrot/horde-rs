@@ -2,7 +2,7 @@
 
 # Distributed mode: proposed design
 
-This document describes the planned distributed mode and the current offline and control transport implementations. The Grunt CLI listens on loopback by default and can opt into an explicitly configured private address. It executes a locally configured loopback workload.
+This document describes the planned distributed mode and the current offline and control transport implementations. The Grunt CLI listens on loopback by default and can opt into an explicitly configured private address. It executes locally configured workloads, including [regional campaigns](campaigns.md).
 
 ## How distributed mode works
 
@@ -82,7 +82,7 @@ Agents are security boundaries, not trusted relays. A controller credential auth
 
 ### Experimental control protocol
 
-The `distributed-transport` feature handles TCP streams accepted by the library caller. It checks the configured listener address and controller source IP before TLS with ALPN `horde-grunt/1`. The Grunt validates the client certificate chain and authorizes the exact client leaf certificate against its local list. The controller must validate the Grunt certificate and expected server name. Each listed controller may submit any of the locally configured profiles. Test certificates are only for loopback fixtures.
+The `distributed-transport` feature handles TCP streams accepted by the library caller. It checks the configured listener address and controller source IP before TLS with ALPN `horde-grunt/1`. Live campaign sessions preferentially negotiate `horde-grunt/1+progress`, which allows a running HTTP Grunt to return cumulative completed and failed counts on an authenticated inspect. Named campaigns can additionally negotiate `horde-grunt/1+steps` for bounded, indexed step snapshots (executions, failures and total microseconds). The original protocol remains available for older peers. The Grunt validates the client certificate chain and authorizes the exact client leaf certificate against its local list. The controller must validate the Grunt certificate and expected server name. Each listed controller may submit any of the locally configured profiles. Test certificates are only for loopback fixtures.
 
 Each message is a JSON object preceded by a four-byte unsigned length in network byte order. Frames must contain between 1 and 4,096 bytes. After authentication the Grunt sends a `hello` with `version` and a random 16-byte `epoch`. Requests carry `version`, `epoch`, a nonzero 16-byte `run_id` chosen by the controller, and an `operation` object. IDs are JSON arrays of bytes.
 
@@ -130,9 +130,9 @@ The controller opens one authenticated session per assigned Grunt and submits
 each share once. It does not reassign missing shares or resubmit after ambiguous
 I/O. On interruption it sends cancellation concurrently on its active sessions
 and waits within a bounded grace for terminal states. Only validated complete
-results are merged, and partial results cannot pass thresholds. HTTP workload
-targets must be literal loopback addresses, and the transport rejects profiles
-that follow redirects. The Docker pilot verifies CA rotation with overlapping
+results are merged, and partial results cannot pass thresholds. The default GET profile and HTTP scenarios use literal loopback targets.
+A [campaign profile](campaigns.md) can also use an explicitly authorized HTTPS endpoint.
+All HTTP profiles disable redirects. The Docker pilot verifies CA rotation with overlapping
 trust and controller leaf allowlists. Multi-machine validation remains open.
 
 Control transport defaults to loopback. The Grunt can be configured with an

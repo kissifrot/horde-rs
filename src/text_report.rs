@@ -1,6 +1,6 @@
 use std::{
     fmt::{self, Write as _},
-    io::{self, IsTerminal, Write as _},
+    io::{self, IsTerminal},
 };
 
 pub(crate) enum Tone {
@@ -25,15 +25,19 @@ impl TextReport {
     }
 
     pub(crate) fn new(mode: &str, status: &str, tone: Tone) -> Self {
-        let mut report = Self {
+        let mut report = Self::empty();
+        let status = report.status(status, tone);
+        report.line(format_args!("For the Horde! | {mode} | {status}"));
+        report
+    }
+
+    pub(crate) fn empty() -> Self {
+        Self {
             buffer: String::new(),
             color: io::stdout().is_terminal()
                 && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
                 && std::env::var_os("TERM").is_none_or(|value| value != "dumb"),
-        };
-        let status = report.status(status, tone);
-        report.line(format_args!("For the Horde! | {mode} | {status}"));
-        report
+        }
     }
 
     pub(crate) fn status(&self, label: &str, tone: Tone) -> String {
@@ -69,6 +73,11 @@ impl TextReport {
     }
 
     pub(crate) fn print(self) -> io::Result<()> {
-        io::stdout().lock().write_all(self.buffer.as_bytes())
+        self.write_to(io::stdout().lock())
+    }
+
+    pub(crate) fn write_to(self, mut writer: impl io::Write) -> io::Result<()> {
+        writer.write_all(self.buffer.as_bytes())?;
+        writer.flush()
     }
 }

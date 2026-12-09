@@ -225,3 +225,47 @@ The response labels the budget in iterations and includes the controller
 arguments for manual execution. The controller checks the installed profile
 when it starts. You can pass the resulting JSON to `summarize_report` to
 see the iteration counts, step results and Grunt status together.
+
+### Prepare a regional campaign
+
+With a named controller configured, ask the assistant to prepare a campaign
+for the Grunts returned by `list_grunts`. The client can read the plan schema
+at `horde://reference/schemas/campaign.schema.json`. For example, call
+`prepare_campaign` with these arguments, substituting your inventory addresses
+and the exact URL installed on both Grunts.
+
+```json
+{
+  "inventory": "local",
+  "plan": {
+    "url": "https://api.example.test/catalog",
+    "regions": [
+      {"country":"FR","site":"Paris","grunt":"10.20.0.21:7071","percent":75,"concurrency":2},
+      {"country":"CA","site":"Montréal","grunt":"10.20.0.22:7071","percent":25,"concurrency":1}
+    ],
+    "phases": [
+      {"name":"baseline","rate":4,"seconds":5},
+      {"name":"peak","rate":12,"seconds":10}
+    ]
+  }
+}
+```
+
+The offline preview checks inventory membership and applies the CLI allocation
+rules. In the peak phase Paris receives 9 starts/s and a budget of 90 GETs,
+and Montréal receives 3 starts/s and 30 GETs. Save the returned `plan` under
+the returned `plan_filename` in your working directory and use the returned
+`argv` to launch the campaign from there. The default CLI output is JSON.
+
+Pass that JSON object to `summarize_report` to compare measured throughput,
+failure percentages and p95 by site and country for each phase. Partial reports
+identify Grunts without confirmed results. See the [campaign guide](campaigns.md)
+for target setup and live CLI progress.
+
+Read the demo journey from `horde://reference/examples/shop-basket.json`.
+For a campaign of customer journeys, pass a plan with `"scenario":"shop-basket"`
+in place of `url`. Use the same `regions` and `phases` as the CLI. The preview
+returns `budget_unit: "iterations"` per phase and the allocated journey rate and
+iteration budget per Grunt. The CLI verifies the installed revisions and browser
+dependencies at launch. Add `--format text` to the launch arguments for live
+site and country progress. See the [complete cart campaign](campaigns.md#run-a-named-customer-journey).
