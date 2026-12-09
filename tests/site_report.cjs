@@ -84,6 +84,33 @@ async function check(browser, filename, width) {
       assert(cells.includes('62 → 72 (+10 ms)'));
       assert.equal(await rows.first().getAttribute('class'), 'has-regression');
     }
+    const minP95 = panel.locator('[data-p95-threshold]');
+    const minFailure = panel.locator('[data-failure-threshold]');
+    // Cart increased by 25 ms and 5 points. Each threshold qualifies independently.
+    for (const grouping of ['sites', 'countries']) {
+      await panel.locator('[data-level]').selectOption(grouping);
+      await minP95.fill('25.1');
+      await minFailure.fill('5.1');
+      assert.equal(await rows.count(), 0);
+      assert(await panel.locator('[data-empty]').isVisible());
+      await minP95.fill('25');
+      assert.equal(await rows.count(), 1);
+      const finding = rows.first().locator('td').nth(3);
+      assert.match(await finding.textContent(), /p95/);
+      assert.doesNotMatch(await finding.textContent(), /More failures|échec/);
+      await minP95.fill('26');
+      await minFailure.fill('5');
+      assert.equal(await rows.count(), 1);
+      assert.doesNotMatch(await finding.textContent(), /p95/);
+      assert.match(await finding.textContent(), /More failures|échec/);
+    }
+    await minFailure.fill('-1');
+    assert(await panel.locator('[data-threshold-error]').isVisible());
+    assert(await panel.locator('.report-scroll').isHidden());
+    await minFailure.fill('');
+    assert(await panel.locator('[data-threshold-error]').isVisible());
+    await minFailure.fill('1');
+    assert(await panel.locator('[data-threshold-error]').isHidden());
     await panel.locator('[data-regressions]').uncheck();
     await panel.locator('[data-level]').selectOption('sites');
     const incomplete = rows.filter({ hasText: 'FR / Montréal' }).filter({ hasText: 'Cart' });
@@ -94,6 +121,22 @@ async function check(browser, filename, width) {
     await panel.locator('[data-remove-after]').click();
     assert.equal(await after.inputValue(), '');
     assert(await panel.locator('[data-results]').isVisible());
+    assert(await minP95.isHidden());
+    const meanOnly = { ...beforeGroup, steps: beforeGroup.steps.map(s => ({ ...s, mean_ms: 999 })) };
+    await open({ ...before, phases: [{ ...phase, name: 'Peak', sites: [meanOnly], countries: [meanOnly] }] }, after);
+    await panel.locator('[data-remove-after]').waitFor();
+    await minP95.fill('0');
+    await minFailure.fill('0');
+    await panel.locator('[data-regressions]').check();
+    assert.equal(await rows.count(), 0);
+    const fractional = structuredClone(before);
+    fractional.phases[0].countries[0].steps[0].failure_rate_percent = 25.2;
+    await open(fractional, after);
+    await panel.locator('[data-remove-after]').waitFor();
+    await panel.locator('[data-level]').selectOption('countries');
+    await minFailure.fill('0.2');
+    await panel.locator('[data-regressions]').check();
+    assert.equal(await rows.count(), 1);
     await open({ ...current, scenario: 'basket-v2' }, after);
     await panel.locator('[role=status]').filter({ hasText: 'basket-v2' }).waitFor();
     await open({ ...current, scenario: null, budget_unit: 'requests' }, after);

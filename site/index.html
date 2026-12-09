@@ -93,8 +93,14 @@
 </select></label>
 <label>Measurement <select data-step></select></label>
 </div>
+<fieldset class="report-thresholds" hidden>
+<legend>Minimum increase to flag a regression</legend>
+<label>p95 latency (ms) <input type="number" min="0" step="any" value="20" required data-p95-threshold></label>
+<label>Failure rate (percentage points) <input type="number" min="0" step="any" value="1" required data-failure-threshold></label>
+</fieldset>
+<p data-threshold-error role="alert" hidden>Enter a nonnegative number for each threshold.</p>
 <label class="report-regressions" hidden><input type="checkbox" data-regressions> Regressions only</label>
-<p data-comparison-note hidden>Match phases and steps by name. Changes are after minus before. Failure-rate changes are in percentage points. Deltas require measurements and complete coverage in both groups.</p>
+<p data-comparison-note hidden>A positive increase reaching either threshold flags the row. Zero flags any increase for that metric. Match phases and steps by name. Changes are after minus before. Failure-rate changes are in percentage points. Deltas require measurements and complete coverage in both groups.</p>
 <div class="report-scroll" tabindex="0" role="region" aria-label="Campaign measurements">
 <table><caption></caption><thead></thead><tbody></tbody></table>
 </div>

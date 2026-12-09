@@ -93,8 +93,14 @@
 </select></label>
 <label>Mesure <select data-step></select></label>
 </div>
+<fieldset class="report-thresholds" hidden>
+<legend>Hausse minimale pour signaler une régression</legend>
+<label>Latence p95 (ms) <input type="number" min="0" step="any" value="20" required data-p95-threshold></label>
+<label>Taux d’échec (points de pourcentage) <input type="number" min="0" step="any" value="1" required data-failure-threshold></label>
+</fieldset>
+<p data-threshold-error role="alert" hidden>Saisissez un nombre positif ou nul pour chaque seuil.</p>
 <label class="report-regressions" hidden><input type="checkbox" data-regressions> Régressions uniquement</label>
-<p data-comparison-note hidden>Les paliers et les étapes sont associés par leur nom. Chaque écart correspond à la valeur après moins la valeur avant. Les variations du taux d’échec sont en points de pourcentage. Un écart nécessite deux mesures et une couverture complète des deux groupes.</p>
+<p data-comparison-note hidden>Une hausse qui atteint l’un des deux seuils signale la ligne. Un seuil de zéro retient toute hausse de cette mesure. Les paliers et les étapes sont associés par leur nom. Chaque écart correspond à la valeur après moins la valeur avant. Les variations du taux d’échec sont en points de pourcentage. Un écart nécessite deux mesures et une couverture complète des deux groupes.</p>
 <div class="report-scroll" tabindex="0" role="region" aria-label="Mesures de la campagne">
 <table><caption></caption><thead></thead><tbody></tbody></table>
 </div>

@@ -8,6 +8,9 @@
   const input = get('[data-before]');
   const afterInput = get('[data-after]');
   const regressions = get('[data-regressions]');
+  const thresholds = get('.report-thresholds');
+  const p95Input = get('[data-p95-threshold]');
+  const failureInput = get('[data-failure-threshold]');
   const phase = get('[data-phase]');
   const level = get('[data-level]');
   const step = get('[data-step]');
@@ -118,6 +121,13 @@
     return comparable && Number.isFinite(before) && Number.isFinite(current) ? current - before : null;
   }
 
+  function reachesThreshold(change, minimum, before, current) {
+    if (!(change > 0)) return false;
+    // Allow for rounding in the subtraction of two reported decimal values.
+    const tolerance = Number.EPSILON * Math.max(Math.abs(before), Math.abs(current), minimum);
+    return change >= minimum || minimum - change <= tolerance;
+  }
+
   function comparison(before, current, change, unit) {
     const values = measurement(before) + ' → ' + measurement(current);
     if (change === null) return values;
@@ -127,6 +137,8 @@
   }
 
   function compareRows(summary, rateUnit, visibleRow, addRow) {
+    const minP95 = p95Input.valueAsNumber;
+    const minFailure = failureInput.valueAsNumber;
     for (const { before: p, after: q } of selectedPairs()) {
       const phaseName = (p || q).name;
       for (const { before: a, after: b } of pairs(p?.[level.value], q?.[level.value], r => locationKey(r, level.value))) {
@@ -138,7 +150,9 @@
           const mean = delta(x?.mean_ms, y?.mean_ms, ok);
           const p95 = delta(x?.p95_ms, y?.p95_ms, ok);
           const failure = delta(x?.failure_rate_percent, y?.failure_rate_percent, ok);
-          const worse = p95 > 0 || failure > 0 || (!summary && mean > 0);
+          const slower = reachesThreshold(p95, minP95, x?.p95_ms, y?.p95_ms);
+          const moreFailures = reachesThreshold(failure, minFailure, x?.failure_rate_percent, y?.failure_rate_percent);
+          const worse = slower || moreFailures;
           if (regressions.checked && !worse) continue;
           if (!visibleRow()) continue;
           const findings = [];
@@ -146,8 +160,8 @@
           else if (!ok) findings.push(t('Incomplete coverage', 'Couverture incomplète'));
           else if (p95 === null && mean === null && failure === null) findings.push(t('No paired measurements', 'Mesures non comparables'));
           else {
-            if (p95 > 0 || (!summary && mean > 0)) findings.push(t('Slower', 'Plus lent'));
-            if (failure > 0) findings.push(t('More failures', 'Taux d’échec en hausse'));
+            if (slower) findings.push(t('Higher p95', 'p95 en hausse'));
+            if (moreFailures) findings.push(t('More failures', 'Taux d’échec en hausse'));
           }
           const prefix = [phaseName, place(a || b)];
           if (!summary) prefix.push(name);
@@ -166,6 +180,14 @@
   }
 
   function render() {
+    const invalidThreshold = after && (!p95Input.validity.valid || !failureInput.validity.valid);
+    get('[data-threshold-error]').hidden = !invalidThreshold;
+    if (invalidThreshold) {
+      get('.report-scroll').hidden = true;
+      get('.report-pages').hidden = true;
+      get('[data-empty]').hidden = true;
+      return;
+    }
     const rateUnit = journeys(report) ? t('journeys/s', 'parcours/s') : 'req/s';
     const summary = step.value === 'summary';
     const labels = [t('Phase', 'Palier'), level.selectedOptions[0].textContent, t('Reporting', 'Couverture')];
@@ -228,7 +250,7 @@
     get('tbody').replaceChildren(body);
     get('.report-scroll').hidden = !count;
     get('[data-empty]').hidden = count > 0;
-    get('[data-empty]').textContent = after && regressions.checked ? t('No measured regression for this selection.', 'Aucune régression mesurée pour cette sélection.') : t('No measurements for this selection.', 'Aucune mesure pour cette sélection.');
+    get('[data-empty]').textContent = after && regressions.checked ? t('No increase reaches either threshold for this selection.', 'Aucune hausse n’atteint les seuils pour cette sélection.') : t('No measurements for this selection.', 'Aucune mesure pour cette sélection.');
     get('.report-pages').hidden = count <= pageSize;
     get('[data-page]').textContent = (page + 1) + ' / ' + Math.ceil(count / pageSize);
     get('[data-prev]').disabled = page === 0;
@@ -243,6 +265,8 @@
     step.replaceChildren();
     get('tbody').replaceChildren();
     regressions.checked = false;
+    thresholds.hidden = !after;
+    get('[data-threshold-error]').hidden = true;
     regressions.parentElement.hidden = !after;
     get('[data-comparison-note]').hidden = !after;
     get('[data-results]').hidden = !phasePairs.length;
@@ -274,6 +298,7 @@
     generation++;
     afterGeneration++;
     report = after = null;
+    for (const field of [p95Input, failureInput]) field.value = field.defaultValue;
     if (!keepInput) input.value = '';
     afterInput.value = '';
     level.value = 'sites';
@@ -320,7 +345,12 @@
     refresh();
     afterInput.focus();
   });
-  regressions.addEventListener('change', () => { page = 0; render(); });
+  function updateRegressionFilter() {
+    page = 0;
+    render();
+  }
+  regressions.addEventListener('change', updateRegressionFilter);
+  for (const field of [p95Input, failureInput]) field.addEventListener('input', updateRegressionFilter);
   for (const select of [phase, level, step]) select.addEventListener('change', () => {
     page = 0;
     if (select !== step) updateSteps();

@@ -424,3 +424,12 @@
 .report-reader [data-comparison-note] { font-size: .85rem; max-width: 82ch; }
 .report-scroll .has-regression { background: #faebdb; }
 .report-scroll .has-regression td:first-child { border-inline-start: 3px solid var(--orange); }
+
+.report-thresholds {
+  display: flex; flex-wrap: wrap; gap: .75rem 1.25rem;
+  margin: 1.1rem 0 0; padding: .65rem 1rem .85rem;
+  border: 1px solid var(--line); border-radius: 4px;
+}
+.report-thresholds legend { padding-inline: .35rem; font-weight: 700; }
+.report-thresholds input { width: 7rem; padding: .35rem .5rem; }
+.report-reader [data-threshold-error] { color: #8d291b; }
