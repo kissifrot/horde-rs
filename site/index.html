@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#14252b">
-  <meta name="description" content="Test HTTP endpoints and browser journeys with Horde. Rotate scenario data, run Chromium on distributed Grunts and draft scenarios with MCP.">
+  <meta name="description" content="Run HTTP and Chromium load campaigns from several sites. Set traffic by phase and compare slow or failing journey steps by site and country.">
   <title>Horde · HTTP and browser load testing</title>
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Horde">
   <meta property="og:title" content="Horde · HTTP and browser load testing">
-  <meta property="og:description" content="Test HTTP endpoints and browser journeys with Horde. Rotate scenario data, run Chromium on distributed Grunts and draft scenarios with MCP.">
+  <meta property="og:description" content="Run HTTP and Chromium load campaigns from several sites. Set traffic by phase and compare slow or failing journey steps by site and country.">
   <meta property="og:url" content="https://kissifrot.github.io/horde-rs/">
   <meta property="og:locale" content="en_US">
   <meta property="og:locale:alternate" content="fr_FR">
@@ -24,26 +24,42 @@
 </head>
 <body>
 <header><a class="brand" href="./"><img src="horde-logo.svg" alt="" width="34" height="34"> Horde</a>
-<nav aria-label="Main navigation"><a href="#scenarios">Scenarios</a><a href="#installer">Install</a><a href="https://github.com/kissifrot/horde-rs#usage-guides">Documentation ↗</a><a class="language" rel="alternate" href="fr.html" hreflang="fr" lang="fr">Français</a></nav></header>
+<nav aria-label="Main navigation"><a href="#campaign">Campaigns</a><a href="#scenarios">Scenarios</a><a href="#installer">Install</a><a href="https://github.com/kissifrot/horde-rs#usage-guides">Documentation ↗</a><a class="language" rel="alternate" href="fr.html" hreflang="fr" lang="fr">Français</a></nav></header>
 <main>
 <section class="hero" aria-labelledby="titre">
 <div class="intro"><p class="eyebrow">HTTP and browser load testing in Rust</p>
 <h1 id="titre">Ready<span>,</span><br>chief<em>!</em></h1>
-<p class="lead">Got an endpoint to test, a login flow to replay, or a troop of Grunts to command? The Horde is ready.</p>
+<p class="lead">Replay a customer journey in Chromium, bring Grunts online at your test sites and watch how each step behaves as traffic rises.</p>
 <div class="actions"><a class="button" href="#installer">Install Horde <span>↓</span></a><a class="plain" href="https://github.com/kissifrot/horde-rs">GitHub repo ↗</a></div>
 </div>
 <figure class="map"><figcaption><span>Camp map</span><small>SIMULATION</small></figcaption>
 <div class="field"><div class="contours" aria-hidden="true"></div><div class="route" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><img class="troop" src="horde-logo.svg" alt="Three little robots in formation"><div class="endpoint"><b>⌂</b><code>localhost</code></div></div>
 <div class="console"><div><code class="command">$ horde -n 5</code><output aria-live="polite" id="result">Troops standing by.</output></div><button hidden id="march" type="button">Zug zug! ▸</button></div></figure>
 </section>
+<section class="campaign" id="campaign" aria-labelledby="campaign-heading">
+<div class="campaign-intro">
+<h2 id="campaign-heading">Rehearse a traffic spike.</h2>
+<p>One controller sets the pace for Grunts you deploy yourself. In this example, Paris starts three quarters of the basket journeys and Montréal starts the rest.</p>
+<div class="snippet"><pre><code>horde campaign --config controller.json --plan campaign.json --format text</code></pre><button hidden class="copy" type="button">Copy</button></div>
+<a class="plain" href="https://github.com/kissifrot/horde-rs/blob/v0.3.0/docs/campaigns.md#run-a-named-customer-journey">Set up the Grunts and campaign plan ↗</a>
+</div>
+<div class="campaign-plan">
+<table><caption>Basket journey starts per second</caption>
+<thead><tr><th scope="col">Site</th><th scope="col">Baseline<small>10 s</small></th><th scope="col">Peak<small>20 s</small></th></tr></thead>
+<tbody><tr><th scope="row">Paris</th><td>3</td><td>6</td></tr>
+<tr><th scope="row">Montréal</th><td>1</td><td>2</td></tr></tbody>
+<tfoot><tr><th scope="row">Total</th><td>4</td><td>8</td></tr></tfoot></table>
+<p>The live view flags failing steps and the largest increase in mean latency from the first phase. Each phase ends with p95 timings by site and country.</p>
+</div>
+</section>
 <section class="journeys" id="scenarios" aria-labelledby="scenario-heading">
 <h2 id="scenario-heading">Test a whole journey.</h2>
 <div class="journey-grid">
 <article>
 <h3>Replay a browser journey</h3>
-<p>Open a page, fill a form, click a button and check the final URL in headless Chromium. The cart demo keeps cookies in the same tab throughout the journey.</p>
-<div class="snippet"><pre><code>HORDE_PASSWORD=password horde browser examples/browser-cart.json</code></pre><button hidden class="copy" type="button">Copy</button></div>
-<a class="plain" href="https://github.com/kissifrot/horde-rs/blob/main/docs/scenarios.md#browser-journeys">Set up Node.js, Playwright and the demo shop ↗</a>
+<p>Open a page, fill a form, click a button and check the final URL in headless Chromium. In the demo shop, a customer signs in, adds two items and checks the basket after removing one.</p>
+<div class="snippet"><pre><code>HORDE_PASSWORD=password horde browser examples/shop-basket.json</code></pre><button hidden class="copy" type="button">Copy</button></div>
+<a class="plain" href="https://github.com/kissifrot/horde-rs/blob/v0.3.0/docs/scenarios.md#replay-a-customers-basket-edit">Set up Node.js, Playwright and the demo shop ↗</a>
 </article>
 <article>
 <h3>Rotate products and sizes</h3>
@@ -52,24 +68,24 @@
   {"slug": "cardigan", "size": "S"},
   {"slug": "pullover", "size": "M"}
 ]</code></pre>
-<a class="plain" href="https://github.com/kissifrot/horde-rs/blob/main/docs/scenarios.md#rotate-data-between-iterations">See how each Grunt shuffles its rows ↗</a>
+<a class="plain" href="https://github.com/kissifrot/horde-rs/blob/v0.3.0/docs/scenarios.md#rotate-data-between-iterations">See how each Grunt shuffles its rows ↗</a>
 </article>
 <article>
 <h3>Run the journey on Grunts</h3>
 <p>Install the same named journey on each Grunt. Preflight checks the revision and starts Chromium on each machine. Its report identifies peers missing Node.js, Playwright or a working browser.</p>
-<div class="snippet"><pre><code>horde preflight --config controller.json --scenario cart
-horde controller --config controller.json --scenario cart --iterations 10 -c 4 --rate 2 --deadline 150</code></pre><button hidden class="copy" type="button">Copy</button></div>
-<a class="plain" href="https://github.com/kissifrot/horde-rs/blob/main/docs/distributed-quickstart.md#run-a-browser-journey-on-grunts">Configure the Grunts and their deadlines ↗</a>
+<div class="snippet"><pre><code>horde preflight --config controller.json --scenario shop-basket
+horde controller --config controller.json --scenario shop-basket --iterations 10 -c 4 --rate 2 --deadline 150</code></pre><button hidden class="copy" type="button">Copy</button></div>
+<a class="plain" href="https://github.com/kissifrot/horde-rs/blob/v0.3.0/docs/distributed-quickstart.md#run-a-browser-journey-on-grunts">Configure the Grunts and their deadlines ↗</a>
 </article>
 <article>
-<h3>Draft a scenario with MCP</h3>
-<p>Connect an assistant to <code>horde mcp</code> using a build with MCP support. It can read the schemas, draft HTTP or browser steps and call <code>validate_scenario</code> offline with dummy credentials.</p>
-<blockquote>“Draft a cart journey for a cardigan in S and a pullover in M. Rotate the two rows and validate the JSON.”</blockquote>
-<a class="plain" href="https://github.com/kissifrot/horde-rs/blob/main/docs/mcp.md#generate-a-scenario-with-rotating-products">Connect your MCP client ↗</a>
+<h3>Prepare a campaign with MCP</h3>
+<p>In a source build with MCP and distributed support, connect an assistant to a named Grunt inventory. <code>prepare_campaign</code> previews the budget for every site and phase. Run the returned CLI command, then share the JSON report with the assistant.</p>
+<blockquote>“Prepare a basket campaign with 75% of starts in Paris and 25% in Montréal. Start at four journeys per second, then double the rate for twenty seconds.”</blockquote>
+<a class="plain" href="https://github.com/kissifrot/horde-rs/blob/v0.3.0/docs/mcp.md#prepare-a-regional-campaign">Connect your MCP client ↗</a>
 </article>
 </div>
 </section>
-<section class="setup" id="installer"><div><p class="eyebrow">Quick start</p><h2>Set up camp.</h2><p>Linux on AMD64 and ARM64, or macOS 15+ on Apple Silicon.</p><a class="plain" href="https://github.com/kissifrot/horde-rs/releases/latest">Download the stable release ↗</a></div>
+<section class="setup" id="installer"><div><p class="eyebrow">Quick start</p><h2>Set up camp.</h2><p>Linux on AMD64 and ARM64, or macOS 15+ on Apple Silicon.</p><a class="plain" href="https://github.com/kissifrot/horde-rs/releases/tag/v0.3.0">Download Horde 0.3.0 ↗</a></div>
 <div class="steps">
 <article><h3>Install the CLI</h3><div class="snippet"><pre><code>/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/kissifrot/horde-rs/main/install.sh)"</code></pre><button hidden class="copy" type="button">Copy</button></div></article>
 <article><h3>Start a local server <small>Terminal 1</small></h3><div class="snippet"><pre><code>python3 -m http.server 8080 --bind 127.0.0.1 --directory "$(mktemp -d)"</code></pre><button hidden class="copy" type="button">Copy</button></div></article>

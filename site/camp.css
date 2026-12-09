@@ -285,3 +285,40 @@
 @media (max-width: 760px) {
   .journey-grid { grid-template-columns: 1fr; }
 }
+
+.campaign {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(24px, 5vw, 72px);
+  border-top: 1px solid var(--line);
+  padding-block: clamp(36px, 6vw, 72px);
+}
+.campaign h2 {
+  margin: 0;
+  max-width: 13ch;
+  font-size: clamp(2.4rem, 4vw, 4rem);
+}
+.campaign-intro p { max-width: 52ch; }
+.campaign-intro .plain { display: inline-block; margin-top: 1rem; }
+.campaign-plan {
+  background: var(--ink);
+  color: var(--paper);
+  padding: clamp(16px, 3vw, 32px);
+  border-radius: 4px;
+}
+.campaign-plan table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.campaign-plan caption { text-align: left; font-weight: 700; margin-bottom: 1rem; }
+.campaign-plan th, .campaign-plan td {
+  padding: .5rem .3rem;
+  border-bottom: 1px solid #536368;
+  text-align: right;
+}
+.campaign-plan th:first-child { text-align: left; }
+.campaign-plan thead th { font-size: .82rem; }
+.campaign-plan th small { display: block; font-weight: 400; }
+.campaign-plan tfoot { color: var(--mint); font-weight: 700; }
+.campaign-plan p { margin: 1rem 0 0; font-size: .88rem; }
+@media (max-width: 760px) {
+  .campaign { grid-template-columns: 1fr; }
+}
