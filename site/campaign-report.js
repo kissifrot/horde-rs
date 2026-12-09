@@ -5,7 +5,9 @@
   const fr = document.documentElement.lang === 'fr';
   const t = (en, french) => fr ? french : en;
   const get = selector => panel.querySelector(selector);
-  const input = get('input[type=file]');
+  const input = get('[data-before]');
+  const afterInput = get('[data-after]');
+  const regressions = get('[data-regressions]');
   const phase = get('[data-phase]');
   const level = get('[data-level]');
   const step = get('[data-step]');
@@ -14,6 +16,9 @@
   const pageSize = 50;
   const number = new Intl.NumberFormat(fr ? 'fr' : 'en', { maximumFractionDigits: 2 });
   let report = null;
+  let after = null;
+  let phasePairs = [];
+  let afterGeneration = 0;
   let page = 0;
   let generation = 0;
 
@@ -26,6 +31,7 @@
     }
     const invalid = () => { throw new Error(t('Invalid phase or measurement in the report.', 'Palier ou mesure invalide dans le rapport.')); };
     if (data.budget_unit !== undefined && !['requests', 'iterations'].includes(data.budget_unit)) invalid();
+    const unique = (rows, key) => new Set(rows.map(key)).size === rows.length;
     for (const p of data.phases) {
       if (!object(p) || typeof p.name !== 'string' || !Array.isArray(p.regions)) invalid();
       for (const key of ['regions', 'sites', 'countries']) {
@@ -37,14 +43,38 @@
               (key === 'regions' && typeof row.grunt !== 'string') ||
               (row.metrics != null && !object(row.metrics))) invalid();
           if (row.steps !== undefined && (!Array.isArray(row.steps) ||
-              row.steps.some(s => !object(s) || typeof s.name !== 'string'))) invalid();
+              row.steps.some(s => !object(s) || typeof s.name !== 'string') || !unique(row.steps, s => s.name))) invalid();
         }
+        if (!unique(p[key], r => locationKey(r, key))) invalid();
       }
     }
+    if (!unique(data.phases, p => p.name)) invalid();
     return data;
   }
 
   function option(value, label) { return new Option(label, value); }
+
+  // Map keys are derived from report identities, never from their array position.
+  function pairs(left, right, key) {
+    const joined = new Map();
+    for (const before of left || []) joined.set(key(before), { before });
+    for (const after of right || []) {
+      const id = key(after);
+      const pair = joined.get(id) || {};
+      pair.after = after;
+      joined.set(id, pair);
+    }
+    return [...joined.values()];
+  }
+
+  function locationKey(row, grouping) {
+    if (grouping === 'countries') return row.country;
+    return JSON.stringify([row.country, row.site ?? null, grouping === 'regions' ? row.grunt : null]);
+  }
+
+  function selectedPairs() {
+    return phase.value === 'all' ? phasePairs : [phasePairs[Number(phase.value)]];
+  }
 
   function updateSteps() {
     const selected = step.value;
@@ -63,7 +93,7 @@
   }
 
   function selectedPhases() {
-    return phase.value === 'all' ? report.phases : [report.phases[Number(phase.value)]];
+    return selectedPairs().flatMap(pair => [pair.before, pair.after].filter(Boolean));
   }
 
   function place(row) {
@@ -72,9 +102,71 @@
     return level.value === 'regions' ? [row.country, row.site, row.grunt].filter(Boolean).join(' / ') : row.country + ' / ' + site;
   }
 
+  function coverage(row) {
+    if (!row) return '—';
+    if (level.value === 'regions') return typeof row.status === 'string' ? row.status : '—';
+    return measurement(row.reporting_grunts) + '/' + measurement(row.grunts);
+  }
+
+  function complete(row) {
+    if (!row) return false;
+    if (level.value === 'regions') return row.status === 'complete';
+    return row.partial !== true && row.grunts > 0 && row.reporting_grunts === row.grunts;
+  }
+
+  function delta(before, current, comparable) {
+    return comparable && Number.isFinite(before) && Number.isFinite(current) ? current - before : null;
+  }
+
+  function comparison(before, current, change, unit) {
+    const values = measurement(before) + ' → ' + measurement(current);
+    if (change === null) return values;
+    const sign = change > 0 ? '+' : change < 0 ? '−' : '';
+    const size = change !== 0 && Math.abs(change) < 0.01 ? '<' + measurement(0.01) : measurement(Math.abs(change));
+    return values + ' (' + sign + size + ' ' + unit + ')';
+  }
+
+  function compareRows(summary, rateUnit, visibleRow, addRow) {
+    for (const { before: p, after: q } of selectedPairs()) {
+      const phaseName = (p || q).name;
+      for (const { before: a, after: b } of pairs(p?.[level.value], q?.[level.value], r => locationKey(r, level.value))) {
+        const measures = summary ? [{ before: a, after: b }] : pairs(a?.steps, b?.steps, s => s.name);
+        for (const { before: x, after: y } of measures) {
+          const name = (x || y).name;
+          if (!summary && step.value !== 'steps' && step.value !== 'step:' + name) continue;
+          const ok = complete(a) && complete(b);
+          const mean = delta(x?.mean_ms, y?.mean_ms, ok);
+          const p95 = delta(x?.p95_ms, y?.p95_ms, ok);
+          const failure = delta(x?.failure_rate_percent, y?.failure_rate_percent, ok);
+          const worse = p95 > 0 || failure > 0 || (!summary && mean > 0);
+          if (regressions.checked && !worse) continue;
+          if (!visibleRow()) continue;
+          const findings = [];
+          if (!x || !y) findings.push(x ? t('Before only', 'Avant seul') : t('After only', 'Après seul'));
+          else if (!ok) findings.push(t('Incomplete coverage', 'Couverture incomplète'));
+          else if (p95 === null && mean === null && failure === null) findings.push(t('No paired measurements', 'Mesures non comparables'));
+          else {
+            if (p95 > 0 || (!summary && mean > 0)) findings.push(t('Slower', 'Plus lent'));
+            if (failure > 0) findings.push(t('More failures', 'Taux d’échec en hausse'));
+          }
+          const prefix = [phaseName, place(a || b)];
+          if (!summary) prefix.push(name);
+          const metric = r => summary && level.value === 'regions' ? r?.metrics : r;
+          const counts = r => r && Number.isFinite(metric(r)?.completed)
+            ? measurement(metric(r).failed) + '/' + measurement(metric(r).completed) : '—';
+          const speed = r => r?.iterations_per_second ?? r?.requests_per_second;
+          addRow([...prefix, findings.join(' · ') || '—', coverage(a) + ' → ' + coverage(b),
+            counts(x) + ' → ' + counts(y), comparison(x?.failure_rate_percent, y?.failure_rate_percent, failure, 'pt'),
+            comparison(x?.p95_ms, y?.p95_ms, p95, 'ms'), summary
+              ? comparison(speed(x), speed(y), delta(speed(x), speed(y), ok), rateUnit)
+              : comparison(x?.mean_ms, y?.mean_ms, mean, 'ms')], worse);
+        }
+      }
+    }
+  }
+
   function render() {
-    const journeys = report.budget_unit === 'iterations' || typeof report.scenario === 'string';
-    const rateUnit = journeys ? t('journeys/s', 'parcours/s') : 'req/s';
+    const rateUnit = journeys(report) ? t('journeys/s', 'parcours/s') : 'req/s';
     const summary = step.value === 'summary';
     const labels = [t('Phase', 'Palier'), level.selectedOptions[0].textContent, t('Reporting', 'Couverture')];
     if (summary) {
@@ -84,6 +176,13 @@
     }
     labels.push(t('Failed', 'Échecs'), t('Failure %', 'Échecs %'), 'p95 (ms)');
     get('caption').textContent = summary ? t('Campaign summary', 'Synthèse de campagne') : t('Journey steps', 'Étapes du parcours');
+    if (after) {
+      labels.splice(2);
+      if (!summary) labels.push(t('Step', 'Étape'));
+      labels.push(t('Finding', 'Constat'), t('Reporting', 'Couverture'), t('Failed / reached', 'Échecs / atteintes'),
+        t('Failure rate (%)', 'Taux d’échec (%)'), 'p95 (ms)', summary ? rateUnit : t('Mean (ms)', 'Moy. (ms)'));
+      get('caption').textContent = t('Before → After (change)', 'Avant → Après (écart)');
+    }
     const head = document.createElement('tr');
     for (const label of labels) {
       const th = document.createElement('th');
@@ -95,8 +194,9 @@
     const body = document.createDocumentFragment();
     let count = 0;
     const visibleRow = () => Math.floor(count++ / pageSize) === page;
-    function addRow(values) {
+    function addRow(values, worse = false) {
       const tr = document.createElement('tr');
+      if (worse) tr.className = 'has-regression';
       for (const value of values) {
         const td = document.createElement('td');
         td.textContent = value;
@@ -104,11 +204,11 @@
       }
       body.append(tr);
     }
-    for (const p of selectedPhases()) {
+    if (after) compareRows(summary, rateUnit, visibleRow, addRow);
+    else for (const p of selectedPhases()) {
       for (const row of p[level.value] || []) {
         const grunt = level.value === 'regions';
-        const coverage = grunt ? (typeof row.status === 'string' ? row.status : '—') : measurement(row.reporting_grunts) + '/' + measurement(row.grunts);
-        const prefix = [p.name, place(row), coverage];
+        const prefix = [p.name, place(row), coverage(row)];
         if (summary) {
           if (!visibleRow()) continue;
           const metrics = grunt ? row.metrics : row;
@@ -128,55 +228,99 @@
     get('tbody').replaceChildren(body);
     get('.report-scroll').hidden = !count;
     get('[data-empty]').hidden = count > 0;
-    get('[data-empty]').textContent = t('No measurements for this selection.', 'Aucune mesure pour cette sélection.');
+    get('[data-empty]').textContent = after && regressions.checked ? t('No measured regression for this selection.', 'Aucune régression mesurée pour cette sélection.') : t('No measurements for this selection.', 'Aucune mesure pour cette sélection.');
     get('.report-pages').hidden = count <= pageSize;
     get('[data-page]').textContent = (page + 1) + ' / ' + Math.ceil(count / pageSize);
     get('[data-prev]').disabled = page === 0;
     get('[data-next]').disabled = (page + 1) * pageSize >= count;
   }
 
-  function reset() {
-    report = null;
+  function refresh() {
+    const previousLevel = level.value;
     page = 0;
+    phasePairs = pairs(report?.phases, after?.phases, p => p.name);
     phase.replaceChildren();
     step.replaceChildren();
     get('tbody').replaceChildren();
-    get('[data-results]').hidden = true;
-    clear.hidden = true;
-    status.textContent = '';
+    regressions.checked = false;
+    regressions.parentElement.hidden = !after;
+    get('[data-comparison-note]').hidden = !after;
+    get('[data-results]').hidden = !phasePairs.length;
+    clear.hidden = !report;
+    afterInput.disabled = !report;
+    get('[data-remove-after]').hidden = !after;
+    const describe = (file, data) => [file.name, data.partial ? t('Partial campaign', 'Campagne partielle') :
+      t('Complete campaign', 'Campagne complète'), data.scenario].filter(v => typeof v === 'string').join(' · ');
+    status.textContent = report ? describe(input.files[0], report) : '';
+    if (after) status.textContent += ' → ' + describe(afterInput.files[0], after);
+    if (!phasePairs.length) {
+      if (report) status.textContent += t(' · No phases recorded.', ' · Aucun palier enregistré.');
+      return;
+    }
+    phase.add(option('all', t('All phases', 'Tous les paliers')));
+    phasePairs.forEach(({before, after: current}, i) => {
+      const p = before || current;
+      phase.add(option(String(i), p.name + (!after && Number.isFinite(p.seconds) ? ' · ' + number.format(p.seconds) + ' s' : '')));
+    });
+    for (const o of level.options) o.disabled = !selectedPhases().some(p => p[o.value]?.length);
+    level.value = [...level.options].find(o => !o.disabled && o.value === previousLevel)?.value ||
+      [...level.options].find(o => !o.disabled)?.value || 'regions';
+    updateSteps();
+    if (after && [...step.options].some(o => o.value === 'steps')) step.value = 'steps';
+    render();
   }
-  input.addEventListener('change', async () => {
-    const file = input.files[0];
+
+  function reset(keepInput = false) {
+    generation++;
+    afterGeneration++;
+    report = after = null;
+    if (!keepInput) input.value = '';
+    afterInput.value = '';
+    level.value = 'sites';
+    refresh();
+  }
+
+  function journeys(data) {
+    return data.budget_unit === 'iterations' || typeof data.scenario === 'string';
+  }
+
+  for (const field of [input, afterInput]) field.addEventListener('change', async () => {
+    const file = field.files[0];
     if (!file) return;
-    const active = ++generation;
-    reset();
+    const second = field === afterInput;
+    if (!second) reset(true);
+    const active = second ? ++afterGeneration : ++generation;
+    if (second) { after = null; refresh(); }
     status.textContent = t('Reading the file…', 'Lecture du fichier…');
     try {
       const source = await file.text();
-      if (active !== generation) return;
-      report = validate(JSON.parse(source));
-      clear.hidden = false;
-      const state = report.partial ? t('Partial campaign', 'Campagne partielle') : t('Complete campaign', 'Campagne complète');
-      status.textContent = [file.name, state, report.scenario].filter(v => typeof v === 'string').join(' · ');
-      if (!report.phases.length) {
-        status.textContent += t(' · No phases recorded.', ' · Aucun palier enregistré.');
-        return;
-      }
-      phase.add(option('all', t('All phases', 'Tous les paliers')));
-      report.phases.forEach((p, i) => phase.add(option(String(i), p.name + (Number.isFinite(p.seconds) ? ' · ' + number.format(p.seconds) + ' s' : ''))));
-      for (const o of level.options) o.disabled = !report.phases.some(p => p[o.value]?.length);
-      level.value = [...level.options].find(o => !o.disabled)?.value || 'regions';
-      updateSteps();
-      render();
-      get('[data-results]').hidden = false;
+      if (active !== (second ? afterGeneration : generation)) return;
+      const parsed = validate(JSON.parse(source));
+      if (second) {
+        if (journeys(parsed) !== journeys(report)) {
+          throw new Error(t('Choose two reports with the same workload unit (requests or journeys).', 'Choisissez deux rapports avec la même unité de charge (requêtes ou parcours).'));
+        }
+        after = parsed;
+      } else report = parsed;
+      refresh();
     } catch (error) {
-      if (active !== generation) return;
-      reset();
-      input.value = '';
-      status.textContent = error instanceof SyntaxError ? t('Invalid JSON. Check the file and try again.', 'JSON invalide. Vérifiez le fichier puis réessayez.')
+      if (active !== (second ? afterGeneration : generation)) return;
+      field.value = '';
+      if (second) after = null; else report = null;
+      refresh();
+      const message = error instanceof SyntaxError ? t('Invalid JSON. Check the file and try again.', 'JSON invalide. Vérifiez le fichier puis réessayez.')
         : error instanceof Error ? error.message : t('Could not read the file.', 'Lecture du fichier impossible.');
+      status.textContent += (status.textContent ? ' · ' : '') + message;
     }
   });
+  get('[data-remove-after]').addEventListener('click', () => {
+    afterGeneration++;
+    after = null;
+    afterInput.value = '';
+    refresh();
+    afterInput.focus();
+  });
+  regressions.addEventListener('change', () => { page = 0; render(); });
   for (const select of [phase, level, step]) select.addEventListener('change', () => {
     page = 0;
     if (select !== step) updateSteps();
@@ -184,8 +328,8 @@
   });
   get('[data-prev]').addEventListener('click', () => { page--; render(); });
   get('[data-next]').addEventListener('click', () => { page++; render(); });
-  clear.addEventListener('click', () => { generation++; reset(); input.value = ''; input.focus(); });
-  window.addEventListener('pagehide', () => { generation++; reset(); input.value = ''; });
+  clear.addEventListener('click', () => { reset(); input.focus(); });
+  window.addEventListener('pagehide', () => reset());
   panel.hidden = false;
   document.querySelector('[data-open-report]').hidden = false;
 })();

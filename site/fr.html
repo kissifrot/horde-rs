@@ -80,8 +80,10 @@
 <p>Ouvrez le JSON produit par la commande ci-dessous. Le fichier est lu dans cet onglet et libéré quand vous le retirez ou quittez la page.</p>
 <div class="snippet"><pre><code>horde campaign --config controller.json --plan campaign.json --format json &gt; report.json</code></pre><button hidden class="copy" type="button">Copier</button></div>
 <div class="report-files">
-<label>Fichier JSON local <input type="file" accept=".json,application/json"></label>
-<button type="button" data-clear hidden>Retirer le rapport</button></div>
+<label>Avant · rapport de référence <input data-before type="file" accept=".json,application/json"></label>
+<label>Après · comparaison facultative <input data-after type="file" accept=".json,application/json" disabled></label>
+<button type="button" data-remove-after hidden>Retirer la comparaison</button>
+<button type="button" data-clear hidden>Retirer les fichiers</button></div>
 <p class="report-status" role="status"></p>
 <div data-results hidden>
 <div class="report-filters">
@@ -91,6 +93,8 @@
 </select></label>
 <label>Mesure <select data-step></select></label>
 </div>
+<label class="report-regressions" hidden><input type="checkbox" data-regressions> Régressions uniquement</label>
+<p data-comparison-note hidden>Les paliers et les étapes sont associés par leur nom. Chaque écart correspond à la valeur après moins la valeur avant. Les variations du taux d’échec sont en points de pourcentage. Un écart nécessite deux mesures et une couverture complète des deux groupes.</p>
 <div class="report-scroll" tabindex="0" role="region" aria-label="Mesures de la campagne">
 <table><caption></caption><thead></thead><tbody></tbody></table>
 </div>

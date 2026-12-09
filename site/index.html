@@ -80,8 +80,10 @@
 <p>Open the JSON produced by the command below. Your file is read only in this tab and discarded when you clear it or leave the page.</p>
 <div class="snippet"><pre><code>horde campaign --config controller.json --plan campaign.json --format json &gt; report.json</code></pre><button hidden class="copy" type="button">Copy</button></div>
 <div class="report-files">
-<label>Local JSON file <input type="file" accept=".json,application/json"></label>
-<button type="button" data-clear hidden>Clear report</button></div>
+<label>Before · baseline report <input data-before type="file" accept=".json,application/json"></label>
+<label>After · optional comparison <input data-after type="file" accept=".json,application/json" disabled></label>
+<button type="button" data-remove-after hidden>Remove comparison</button>
+<button type="button" data-clear hidden>Clear files</button></div>
 <p class="report-status" role="status"></p>
 <div data-results hidden>
 <div class="report-filters">
@@ -91,6 +93,8 @@
 </select></label>
 <label>Measurement <select data-step></select></label>
 </div>
+<label class="report-regressions" hidden><input type="checkbox" data-regressions> Regressions only</label>
+<p data-comparison-note hidden>Match phases and steps by name. Changes are after minus before. Failure-rate changes are in percentage points. Deltas require measurements and complete coverage in both groups.</p>
 <div class="report-scroll" tabindex="0" role="region" aria-label="Campaign measurements">
 <table><caption></caption><thead></thead><tbody></tbody></table>
 </div>

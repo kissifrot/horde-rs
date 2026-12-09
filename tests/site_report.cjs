@@ -11,9 +11,10 @@ async function check(browser, filename, width) {
     await page.route('https://**/*', route => route.abort());
     page.on('request', request => requests.push(request.url()));
     const panel = page.locator('#campaign-report');
-    const input = panel.locator('[type=file]');
-    async function open(data) {
-      await input.setInputFiles({ name: 'local.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
+    const input = panel.locator('[data-before]');
+    const after = panel.locator('[data-after]');
+    async function open(data, field = input) {
+      await field.setInputFiles({ name: 'local.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
     }
     const group = { country: 'CA', site: 'Montréal', grunts: 2, reporting_grunts: 1, partial: true,
       completed: 8, failed: 2, target_iterations_per_second: 4, iterations_per_second: 2,
@@ -49,6 +50,57 @@ async function check(browser, filename, width) {
     await panel.locator('[data-clear]').click();
     assert.equal(await input.inputValue(), '');
     assert.equal(await panel.locator('[role=status]').innerText(), '');
+    const beforeGroup = { ...group, partial: false, grunts: 1, reporting_grunts: 1 };
+    const otherSite = { ...beforeGroup, country: 'FR' }; // The same site label exists in two countries.
+    const before = { ...report, partial: false, phases: [
+      { ...phase, name: 'Peak', sites: [otherSite, beforeGroup], countries: [beforeGroup] },
+      { ...phase, name: 'Before only' }
+    ] };
+    const changed = { ...beforeGroup, steps: [
+      { ...beforeGroup.steps[1], name: 'New step' },
+      { ...beforeGroup.steps[0], completed: 20, failed: 6, failure_rate_percent: 30, p95_ms: 100, mean_ms: 72 },
+    ] };
+    const current = { ...before, phases: [
+      { ...phase, name: 'After only' },
+      { ...phase, name: 'Peak', sites: [changed, { ...otherSite, reporting_grunts: 0, partial: true }], countries: [changed] },
+    ] };
+    await open(before);
+    await open(current, after);
+    await panel.locator('[data-remove-after]').waitFor();
+    await panel.locator('[data-phase]').selectOption({ label: 'Peak' });
+    await panel.locator('[data-step]').selectOption('steps');
+    assert((await rows.allTextContents()).some(s => s.includes('New step') && !s.includes('+')));
+    await panel.locator('[data-regressions]').check();
+    for (const grouping of ['sites', 'countries']) {
+      await panel.locator('[data-level]').selectOption(grouping);
+      assert.equal(await rows.count(), 1);
+      const cells = await rows.first().locator('td').allTextContents();
+      assert.equal(cells[0], 'Peak');
+      assert(cells[1].includes('CA'));
+      assert.equal(cells[2], 'Cart');
+      assert(cells.includes('2/8 → 6/20'));
+      assert(cells.includes('25 → 30 (+5 pt)'));
+      assert(cells.includes('75 → 100 (+25 ms)'));
+      assert(cells.includes('62 → 72 (+10 ms)'));
+      assert.equal(await rows.first().getAttribute('class'), 'has-regression');
+    }
+    await panel.locator('[data-regressions]').uncheck();
+    await panel.locator('[data-level]').selectOption('sites');
+    const incomplete = rows.filter({ hasText: 'FR / Montréal' }).filter({ hasText: 'Cart' });
+    assert.equal(await incomplete.count(), 1);
+    assert(!(await incomplete.textContent()).includes('(+'));
+    assert.equal(await panel.locator('img').count(), 0);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await panel.locator('[data-remove-after]').click();
+    assert.equal(await after.inputValue(), '');
+    assert(await panel.locator('[data-results]').isVisible());
+    await open({ ...current, scenario: 'basket-v2' }, after);
+    await panel.locator('[role=status]').filter({ hasText: 'basket-v2' }).waitFor();
+    await open({ ...current, scenario: null, budget_unit: 'requests' }, after);
+    await panel.locator('[role=status]').filter({ hasText: /same workload unit|même unité/ }).waitFor();
+    assert(await panel.locator('[data-results]').isVisible());
+    await panel.locator('[data-clear]').click();
+    assert(await after.isDisabled());
     assert.deepEqual(requests, []);
   } finally { await page.close(); }
 }

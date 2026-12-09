@@ -419,3 +419,8 @@
 .campaign-intro [data-open-report][hidden] { display: none; }
 .report-scroll td:nth-child(2) { min-width: 7rem; }
 .report-scroll td:nth-child(n+5) { white-space: nowrap; }
+.report-reader .report-regressions { display: flex; align-items: center; gap: .45rem; margin-top: .8rem; }
+.report-reader .report-regressions[hidden] { display: none; }
+.report-reader [data-comparison-note] { font-size: .85rem; max-width: 82ch; }
+.report-scroll .has-regression { background: #faebdb; }
+.report-scroll .has-regression td:first-child { border-inline-start: 3px solid var(--orange); }

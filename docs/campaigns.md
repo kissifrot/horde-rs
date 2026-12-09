@@ -88,7 +88,12 @@ the Grunt's 60-second run deadline for in-flight requests to finish.
 
 Open your saved campaign JSON in the [local report viewer](https://kissifrot.github.io/horde-rs/#campaign-report)
 to compare phases, sites, countries and individual steps. The browser reads the
-file in memory and clears it when you remove the report or leave the page.
+files in memory and clears them when you remove the reports or leave the page.
+Select an optional **After** report in the same unit (requests or journeys) to compare matching
+phase, location and step names. **Regressions only** highlights increases in
+mean or p95 latency and failure rate. Failure-rate deltas use percentage points.
+Unmatched rows and groups with incomplete coverage retain their available
+measurements and are excluded from regression flags.
 
 Follow the campaign in the terminal:
 
