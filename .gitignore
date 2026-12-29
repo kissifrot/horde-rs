@@ -21,6 +21,10 @@ benchmarks/__pycache__/
 fuzz/artifacts/
 fuzz/coverage/
 
+# Local playwright
+/node_modules
+
 # Local QLF browser journey
+/scripts/panier-qlf.sh
 /examples/panier-qlf.json
 /examples/panier-qlf-mcp/
