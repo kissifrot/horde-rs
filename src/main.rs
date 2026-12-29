@@ -50,6 +50,9 @@ enum Command {
         /// Override the Horde User-Agent used by browser requests.
         #[arg(short = 'A', long)]
         user_agent: Option<String>,
+        /// Set the browser locale (e.g. fr-FR) and Accept-Language header.
+        #[arg(long)]
+        locale: Option<icu_locale_core::Locale>,
         /// Check the scenario without launching Chromium.
         #[arg(long)]
         validate: bool,
@@ -170,7 +173,8 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
                 file,
                 validate,
                 user_agent,
-            } => browser::run(&file, validate, user_agent.as_deref()),
+                locale,
+            } => browser::run_with_locale(&file, validate, user_agent.as_deref(), locale.as_ref()),
             #[cfg(feature = "mcp")]
             Command::Mcp(args) => {
                 mcp::serve(args).await?;

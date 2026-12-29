@@ -64,6 +64,29 @@ class CheckoutTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(agents[-1], expected)
 
+    def test_locale(self):
+        languages = []
+
+        class Inspect(SimpleHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/":
+                    languages.append(self.headers.get("Accept-Language"))
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(b"<body><script>document.body.innerText=navigator.language</script>")
+
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Inspect))
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.save([
+            {"action": "goto", "url": f"http://127.0.0.1:{server.server_port}/"},
+            {"action": "wait_visible", "selector": 'body:text-is("fr-FR")'},
+        ])
+        result = self.run_horde("--locale", "fr-FR")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(languages, ["fr-FR"])
+
     def test_optional_click(self):
         shop = self.root / "shop"
         url = self.serve(shop)
@@ -114,7 +137,10 @@ class CheckoutTest(unittest.TestCase):
     def test_missing_runtimes(self):
         self.save([{"action": "goto", "url": "http://127.0.0.1:1/"}])
         missing = str(self.root / "missing")
-        valid = self.run_horde("--validate", PATH=missing)
+        invalid = self.run_horde("--validate", "--locale", "fr, en", PATH=missing)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertIn("--locale", invalid.stderr)
+        valid = self.run_horde("--validate", "--locale", "fr-FR", PATH=missing)
         self.assertEqual(valid.returncode, 0, valid.stderr)
         no_node = self.run_horde(PATH=missing)
         self.assertNotEqual(no_node.returncode, 0)

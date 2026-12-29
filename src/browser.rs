@@ -162,7 +162,20 @@ pub fn run(
     validate: bool,
     user_agent: Option<&str>,
 ) -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
+    run_with_locale(file, validate, user_agent, None)
+}
+
+/// Run a local journey with an optional Playwright locale override.
+pub fn run_with_locale(
+    file: &Path,
+    validate: bool,
+    user_agent: Option<&str>,
+    locale: Option<&icu_locale_core::Locale>,
+) -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
     let mut scenario = prepare(&std::fs::read(file)?, |name| std::env::var(name).ok())?;
+    if let Some(locale) = locale {
+        scenario["locale"] = locale.to_string().into();
+    }
     set_user_agent(&mut scenario, user_agent)?;
     if validate {
         println!("Browser scenario is valid.");

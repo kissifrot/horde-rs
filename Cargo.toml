@@ -16,6 +16,7 @@ distributed-transport = ["distributed-offline", "dep:getrandom", "dep:ring", "de
 
 [dependencies]
 fastrand = "2"
+icu_locale_core = { version = "2", features = ["alloc"] }
 clap = { version = "4", features = ["derive"] }
 reqwest = { version = "0.13", default-features = false, features = ["cookies", "rustls", "stream"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync", "signal"] }

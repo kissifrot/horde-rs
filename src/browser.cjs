@@ -15,7 +15,7 @@ async function main() {
   try {
     const durations = [];
     let failed = false;
-    const page = await browser.newPage({ userAgent: scenario.userAgent });
+    const page = await browser.newPage({ userAgent: scenario.userAgent, locale: scenario.locale });
     page.setDefaultTimeout(scenario.timeoutMs ?? 30000);
     for (const [index, step] of scenario.steps.entries()) {
       const start = performance.now();

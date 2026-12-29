@@ -179,6 +179,11 @@ npx playwright-core install chromium
 Browser requests use `Horde/<version>` by default. Override it with
 `horde browser FILE --user-agent VALUE` or with `user_agent` in the Grunt configuration.
 
+For a local journey, use `horde browser FILE --locale fr-FR` to set the
+Playwright locale. This controls `navigator.language`, the `Accept-Language`
+request header and local date and number formatting. Omit the option to
+keep the browser default.
+
 Horde resolves the Node package from the working directory. To use an
 existing compatible Chromium installation, set `HORDE_CHROMIUM_PATH` to
 its executable path and skip the Chromium download.
