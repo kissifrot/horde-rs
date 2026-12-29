@@ -310,7 +310,7 @@ fn step_rows(members: &[&JourneySteps], journeys: u64) -> Result<Vec<serde_json:
         }
         rows.push(json!({
             "name": name, "completed": completed, "failed": failed, "skipped": journeys - completed,
-            "failure_rate_percent": (completed > 0).then(|| 100.0 * failed as f64 / completed as f64),
+            "failure_rate_percent": (completed > 0).then_some(100.0 * failed as f64 / completed as f64),
             "mean_ms": latency.as_ref().and_then(|h| h.mean_ms()),
             "p95_ms": latency.and_then(|h| h.percentile(95)).map(|d| d.as_secs_f64() * 1000.0),
         }));
@@ -358,8 +358,8 @@ impl<'a> GroupSummary<'a> {
             (unit.target_key()): self.target_rps,
             "completed": self.completed,
             "failed": self.failed,
-            (unit.rate_key()): (self.reporting > 0).then(|| self.completed as f64 / window.as_secs_f64()),
-            "failure_rate_percent": (self.completed > 0).then(|| 100.0 * self.failed as f64 / self.completed as f64),
+            (unit.rate_key()): (self.reporting > 0).then_some(self.completed as f64 / window.as_secs_f64()),
+            "failure_rate_percent": (self.completed > 0).then_some(100.0 * self.failed as f64 / self.completed as f64),
             "p95_ms": self.histogram.and_then(|h| h.percentile(95)).map(|d| d.as_secs_f64() * 1000.0),
         });
         if matches!(unit, Unit::Iterations) {
@@ -824,7 +824,7 @@ pub(super) async fn run(
                         row["metrics"] = sample.metrics.clone();
                         row["failure_rate_percent"] = json!(
                             (counts.completed > 0)
-                                .then(|| 100.0 * counts.failed as f64 / counts.completed as f64)
+                                .then_some(100.0 * counts.failed as f64 / counts.completed as f64)
                         );
                         row["elapsed_seconds"] = json!(sample.elapsed.as_secs_f64());
                         row[unit.rate_key()] = json!(

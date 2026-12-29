@@ -706,7 +706,7 @@ impl Aggregate {
         Ok(ThresholdResults {
             failure_rate: evaluate(
                 max_failure_rate,
-                (self.completed > 0).then(|| self.failed as f64 / self.completed as f64 * 100.0),
+                (self.completed > 0).then_some(self.failed as f64 / self.completed as f64 * 100.0),
             ),
             p95: evaluate(
                 max_p95_ms,
@@ -723,7 +723,7 @@ impl Aggregate {
     /// Uses the controller's measured window, never an average of agent rates.
     pub fn throughput(&self, controller_window: std::time::Duration) -> Option<f64> {
         (!controller_window.is_zero())
-            .then(|| self.completed as f64 / controller_window.as_secs_f64())
+            .then_some(self.completed as f64 / controller_window.as_secs_f64())
     }
 }
 

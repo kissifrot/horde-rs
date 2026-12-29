@@ -257,7 +257,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
         };
         fn mean(count: &Counts) -> Option<f64> {
             (count.completed > 0)
-                .then(|| count.elapsed.as_secs_f64() * 1000.0 / count.completed as f64)
+                .then_some(count.elapsed.as_secs_f64() * 1000.0 / count.completed as f64)
         }
         fn percentile(stats: &Option<LatencyStats>, p: u32) -> Option<f64> {
             stats
@@ -272,7 +272,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
             .map(|(_, count)| count.take_latency_stats())
             .collect();
         let failure_rate = (report.scenarios.completed > 0)
-            .then(|| report.scenarios.failed as f64 * 100.0 / report.scenarios.completed as f64);
+            .then_some(report.scenarios.failed as f64 * 100.0 / report.scenarios.completed as f64);
         let completed_per_second = if report.elapsed.is_zero() {
             0.0
         } else {
@@ -499,7 +499,7 @@ async fn main() -> Result<ExitCode, Box<dyn Error + Send + Sync>> {
     };
     let stats = report.take_latency_stats();
     let failure_rate =
-        (report.completed > 0).then(|| report.failed as f64 * 100.0 / report.completed as f64);
+        (report.completed > 0).then_some(report.failed as f64 * 100.0 / report.completed as f64);
     let p95_ms = stats
         .as_ref()
         .and_then(|s| s.percentile(95))

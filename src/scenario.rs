@@ -323,148 +323,6 @@ impl Template {
 
 use crate::redirect::referer as step_referer;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn start_rate_uses_duration_or_intervals() {
-        let first = Instant::now();
-        let last = first + Duration::from_secs(1);
-        let count_limit =
-            measure_starts(3, 3, Some(Duration::from_secs(60)), Some(first), Some(last));
-        assert_eq!(count_limit.method, StartWindow::IterationLimit);
-        assert_eq!(count_limit.started, 3);
-        assert_eq!(count_limit.window, Duration::from_secs(1));
-        assert_eq!(count_limit.per_second, Some(2.0));
-        let duration_limit = measure_starts(
-            90,
-            100,
-            Some(Duration::from_secs(60)),
-            Some(first),
-            Some(last),
-        );
-        assert_eq!(duration_limit.method, StartWindow::Duration);
-        assert_eq!(duration_limit.per_second, Some(1.5));
-        let one = measure_starts(1, 1, None, Some(first), Some(first));
-        assert_eq!(one.per_second, None);
-        let simultaneous = measure_starts(2, 2, None, Some(first), Some(first));
-        assert_eq!(simultaneous.per_second, None);
-        let none = measure_starts(0, 10, Some(Duration::from_secs(1)), None, None);
-        assert_eq!(none.per_second, Some(0.0));
-    }
-
-    #[tokio::test]
-    async fn scenario_rejects_zero_duration_in_library_options() {
-        let scenario = Scenario::from_json(br#"{"version":1,"name":"duration","steps":[{"name":"one","url":"http://127.0.0.1/"}]}"#).unwrap();
-        let result = run_scenario_config(
-            scenario,
-            1,
-            1,
-            Duration::from_secs(1),
-            ScenarioOptions {
-                duration: Some(Duration::ZERO),
-                ..Default::default()
-            },
-        )
-        .await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn scenario_rejects_out_of_range_rate_in_library_options() {
-        for rate in [0, 1_000_000_001] {
-            let scenario = Scenario::from_json(br#"{"version":1,"name":"rate","steps":[{"name":"one","url":"http://127.0.0.1/"}]}"#).unwrap();
-            let result = run_scenario_config(
-                scenario,
-                1,
-                1,
-                Duration::from_secs(1),
-                ScenarioOptions {
-                    rate: Some(rate),
-                    ..Default::default()
-                },
-            )
-            .await;
-            assert!(result.is_err());
-        }
-    }
-
-    #[test]
-    fn referer_policy_removes_credentials_fragments_and_cross_origin_paths() {
-        let previous =
-            Url::parse("https://user:pass@example.com/private?token=secret#fragment").unwrap();
-        let same = Url::parse("https://example.com/next").unwrap();
-        let other = Url::parse("https://auth.example.com/").unwrap();
-        let downgrade = Url::parse("http://example.com/").unwrap();
-        assert_eq!(
-            step_referer(&previous, &same).unwrap(),
-            "https://example.com/private?token=secret"
-        );
-        assert_eq!(
-            step_referer(&previous, &other).unwrap(),
-            "https://example.com/"
-        );
-        assert!(step_referer(&previous, &downgrade).is_none());
-    }
-
-    #[test]
-    fn extracts_html_json_and_headers_without_logging_values() {
-        let mut headers = HeaderMap::new();
-        headers.insert("x-token", HeaderValue::from_static("header-value"));
-        let mut sources = BTreeMap::new();
-        sources.insert(
-            "header".into(),
-            Extract::Header(HeaderName::from_static("x-token")),
-        );
-        sources.insert("json".into(), Extract::Json("/item/token".into()));
-        let values =
-            extract_values(&sources, &headers, br#"{"item":{"token":"json-value"}}"#).unwrap();
-        assert_eq!(values["header"], "header-value");
-        assert_eq!(values["json"], "json-value");
-        sources.clear();
-        sources.insert(
-            "csrf".into(),
-            Extract::Html {
-                selector: "input[name=csrf]".into(),
-                attribute: "value".into(),
-            },
-        );
-        let values = extract_values(
-            &sources,
-            &headers,
-            br#"<input name="csrf" value="a&amp;b">"#,
-        )
-        .unwrap();
-        assert_eq!(values["csrf"], "a&b");
-        assert!(extract_values(&sources, &headers, b"<p>missing</p>").is_err());
-    }
-
-    #[test]
-    fn dynamic_variables_require_a_preceding_unique_extractor() {
-        for value in [
-            serde_json::json!({"version":1,"name":"x","steps":[{"name":"a","url":"http://example.com/{{later}}"},{"name":"b","url":"http://example.com/","extract":{"later":{"from":"header","name":"X-Value"}}}]}),
-            serde_json::json!({"version":1,"name":"x","variables":{"token":"static"},"steps":[{"name":"a","url":"http://example.com/","extract":{"token":{"from":"header","name":"X-Value"}}}]}),
-            serde_json::json!({"version":1,"name":"x","steps":[{"name":"a","url":"http://example.com/","extract":{"token":{"from":"html","selector":"[","attribute":"value"}}}]}),
-        ] {
-            assert!(Scenario::from_json(&serde_json::to_vec(&value).unwrap()).is_err());
-        }
-    }
-
-    #[test]
-    fn structured_json_sets_content_type_and_preserves_types() {
-        let input = br#"{"version":1,"name":"json","variables":{"x":"quote\"slash\\"},"steps":[{"name":"post","url":"http://example.com/","json_body":{"nested":["{{x}}",true,42,null]}}]}"#;
-        let scenario = Scenario::from_json(input).unwrap();
-        let (_, headers, body) = scenario.steps[0].prepare(&BTreeMap::new()).unwrap();
-        assert_eq!(headers[CONTENT_TYPE], "application/json");
-        let body: serde_json::Value = serde_json::from_slice(&body.unwrap()).unwrap();
-        assert_eq!(
-            body,
-            serde_json::json!({"nested":["quote\"slash\\",true,42,null]})
-        );
-    }
-}
-
 /// A validated scenario; every URL must be absolute HTTP or HTTPS.
 #[derive(Clone, Debug)]
 pub struct Scenario {
@@ -1727,4 +1585,146 @@ async fn run_scenario_impl(
         last_start,
     );
     Ok(Some(report))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_rate_uses_duration_or_intervals() {
+        let first = Instant::now();
+        let last = first + Duration::from_secs(1);
+        let count_limit =
+            measure_starts(3, 3, Some(Duration::from_secs(60)), Some(first), Some(last));
+        assert_eq!(count_limit.method, StartWindow::IterationLimit);
+        assert_eq!(count_limit.started, 3);
+        assert_eq!(count_limit.window, Duration::from_secs(1));
+        assert_eq!(count_limit.per_second, Some(2.0));
+        let duration_limit = measure_starts(
+            90,
+            100,
+            Some(Duration::from_secs(60)),
+            Some(first),
+            Some(last),
+        );
+        assert_eq!(duration_limit.method, StartWindow::Duration);
+        assert_eq!(duration_limit.per_second, Some(1.5));
+        let one = measure_starts(1, 1, None, Some(first), Some(first));
+        assert_eq!(one.per_second, None);
+        let simultaneous = measure_starts(2, 2, None, Some(first), Some(first));
+        assert_eq!(simultaneous.per_second, None);
+        let none = measure_starts(0, 10, Some(Duration::from_secs(1)), None, None);
+        assert_eq!(none.per_second, Some(0.0));
+    }
+
+    #[tokio::test]
+    async fn scenario_rejects_zero_duration_in_library_options() {
+        let scenario = Scenario::from_json(br#"{"version":1,"name":"duration","steps":[{"name":"one","url":"http://127.0.0.1/"}]}"#).unwrap();
+        let result = run_scenario_config(
+            scenario,
+            1,
+            1,
+            Duration::from_secs(1),
+            ScenarioOptions {
+                duration: Some(Duration::ZERO),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn scenario_rejects_out_of_range_rate_in_library_options() {
+        for rate in [0, 1_000_000_001] {
+            let scenario = Scenario::from_json(br#"{"version":1,"name":"rate","steps":[{"name":"one","url":"http://127.0.0.1/"}]}"#).unwrap();
+            let result = run_scenario_config(
+                scenario,
+                1,
+                1,
+                Duration::from_secs(1),
+                ScenarioOptions {
+                    rate: Some(rate),
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert!(result.is_err());
+        }
+    }
+
+    #[test]
+    fn referer_policy_removes_credentials_fragments_and_cross_origin_paths() {
+        let previous =
+            Url::parse("https://user:pass@example.com/private?token=secret#fragment").unwrap();
+        let same = Url::parse("https://example.com/next").unwrap();
+        let other = Url::parse("https://auth.example.com/").unwrap();
+        let downgrade = Url::parse("http://example.com/").unwrap();
+        assert_eq!(
+            step_referer(&previous, &same).unwrap(),
+            "https://example.com/private?token=secret"
+        );
+        assert_eq!(
+            step_referer(&previous, &other).unwrap(),
+            "https://example.com/"
+        );
+        assert!(step_referer(&previous, &downgrade).is_none());
+    }
+
+    #[test]
+    fn extracts_html_json_and_headers_without_logging_values() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-token", HeaderValue::from_static("header-value"));
+        let mut sources = BTreeMap::new();
+        sources.insert(
+            "header".into(),
+            Extract::Header(HeaderName::from_static("x-token")),
+        );
+        sources.insert("json".into(), Extract::Json("/item/token".into()));
+        let values =
+            extract_values(&sources, &headers, br#"{"item":{"token":"json-value"}}"#).unwrap();
+        assert_eq!(values["header"], "header-value");
+        assert_eq!(values["json"], "json-value");
+        sources.clear();
+        sources.insert(
+            "csrf".into(),
+            Extract::Html {
+                selector: "input[name=csrf]".into(),
+                attribute: "value".into(),
+            },
+        );
+        let values = extract_values(
+            &sources,
+            &headers,
+            br#"<input name="csrf" value="a&amp;b">"#,
+        )
+        .unwrap();
+        assert_eq!(values["csrf"], "a&b");
+        assert!(extract_values(&sources, &headers, b"<p>missing</p>").is_err());
+    }
+
+    #[test]
+    fn dynamic_variables_require_a_preceding_unique_extractor() {
+        for value in [
+            serde_json::json!({"version":1,"name":"x","steps":[{"name":"a","url":"http://example.com/{{later}}"},{"name":"b","url":"http://example.com/","extract":{"later":{"from":"header","name":"X-Value"}}}]}),
+            serde_json::json!({"version":1,"name":"x","variables":{"token":"static"},"steps":[{"name":"a","url":"http://example.com/","extract":{"token":{"from":"header","name":"X-Value"}}}]}),
+            serde_json::json!({"version":1,"name":"x","steps":[{"name":"a","url":"http://example.com/","extract":{"token":{"from":"html","selector":"[","attribute":"value"}}}]}),
+        ] {
+            assert!(Scenario::from_json(&serde_json::to_vec(&value).unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn structured_json_sets_content_type_and_preserves_types() {
+        let input = br#"{"version":1,"name":"json","variables":{"x":"quote\"slash\\"},"steps":[{"name":"post","url":"http://example.com/","json_body":{"nested":["{{x}}",true,42,null]}}]}"#;
+        let scenario = Scenario::from_json(input).unwrap();
+        let (_, headers, body) = scenario.steps[0].prepare(&BTreeMap::new()).unwrap();
+        assert_eq!(headers[CONTENT_TYPE], "application/json");
+        let body: serde_json::Value = serde_json::from_slice(&body.unwrap()).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"nested":["quote\"slash\\",true,42,null]})
+        );
+    }
 }

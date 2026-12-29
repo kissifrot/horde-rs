@@ -325,7 +325,7 @@ fn summarize_campaign(report: &Value) -> Result<Value, &'static str> {
         let mut summary = json!({
             "name": name, "seconds": phase["seconds"], "rate":phase["rate"],
             "completed":completed,"failed":failed,"reporting_grunts":reporting,"grunts":rows.len(),
-            "failure_rate_percent": (completed > 0).then(|| 100.0 * failed as f64 / completed as f64),
+            "failure_rate_percent": (completed > 0).then_some(100.0 * failed as f64 / completed as f64),
         });
         // Early version 1 reports only provided per-Grunt measurements.
         match (phase.get("sites"), phase.get("countries")) {
@@ -406,7 +406,7 @@ fn summarize_report(report: &Value) -> Result<Value, &'static str> {
         "partial": report["partial"].as_bool().unwrap_or(false),
         "completed": completed,
         "failed": failed,
-        "failure_rate_percent": (completed != 0).then(|| failed as f64 / completed as f64 * 100.0),
+        "failure_rate_percent": (completed != 0).then_some(failed as f64 / completed as f64 * 100.0),
         "elapsed_seconds": report["elapsed_seconds"],
         "completed_per_second": rate,
         "latency_ms": {"p50": latency["p50"], "p95": latency["p95"], "p99": latency["p99"]},

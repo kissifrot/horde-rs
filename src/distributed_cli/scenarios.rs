@@ -66,7 +66,7 @@ pub(super) fn print_report(
     let partial = report.is_partial() || signal.is_some();
     let completed = report.totals.completed;
     let failed = report.totals.failed;
-    let failure_rate = (completed != 0).then(|| failed as f64 / completed as f64 * 100.0);
+    let failure_rate = (completed != 0).then_some(failed as f64 / completed as f64 * 100.0);
     let p95 = percentile(&report.totals, 95);
     let threshold = |limit: Option<f64>, observed| match (limit, observed) {
         (None, _) => "not_configured",
@@ -78,7 +78,7 @@ pub(super) fn print_report(
     let p95_threshold = threshold(max_p95, p95);
     let thresholds_failed = [failure_threshold, p95_threshold].contains(&"failed");
     let elapsed = report.elapsed.as_secs_f64();
-    let throughput = (elapsed > 0.0).then(|| completed as f64 / elapsed);
+    let throughput = (elapsed > 0.0).then_some(completed as f64 / elapsed);
     match format {
         ReportFormat::Json => {
             let steps = report
